@@ -157,6 +157,7 @@ async def run_issue(
             # A stable tool order keeps the provider's prompt cache valid across calls.
             tools = sorted(specs, key=lambda t: t.name) + list(CONTROL_TOOLS)
             messages: list[Any] = [UserMessage(issue.as_prompt())]
+            step("config", "limits", arguments={**asdict(budget), "effort": effort, "model": llm.spec, "tools": [t.name for t in tools]})
 
             while True:
                 elapsed = time.monotonic() - started
@@ -252,7 +253,7 @@ async def run_issue(
                             "verify",
                             "submit",
                             arguments=control.arguments,
-                            result=json.dumps({"passed": verdict.passed, "problem": verdict.problem}),
+                            result=json.dumps({"passed": verdict.passed, "problem": verdict.problem, "details": verdict.details}),
                             summary="passed" if verdict.passed else verdict.problem[:200],
                             is_error=not verdict.passed,
                             ms=(time.perf_counter() - t0) * 1000,

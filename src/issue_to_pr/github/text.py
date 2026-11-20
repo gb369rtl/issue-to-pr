@@ -1,0 +1,108 @@
+"""The pull request body and the failure comment.
+
+Both are built from fields the runner controls. Anything the model wrote (its
+plan, its reason for giving up) is shown as plain text inside a code block,
+where links and images do not render, and is capped. A model steered by an
+issue therefore cannot make the PR fetch a URL, ping people, or hide text.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..orchestrate import Outcome
+
+MODEL_TEXT_LIMIT = 1500
+
+
+def quoted(text: str, limit: int = MODEL_TEXT_LIMIT) -> str:
+    text = (text or "").strip()
+    if len(text) > limit:
+        text = text[:limit] + " [cut]"
+    # Break any fence the text contains so it cannot close the block early.
+    text = text.replace("```", "'''")
+    return f"```text\n{text}\n```"
+
+
+def _cost(outcome: Outcome) -> str:
+    cost = outcome.result.usage.cost_usd
+    return f"${cost:.2f}" if cost is not None else "not known (model missing from the price table)"
+
+
+def _files(outcome: Outcome) -> str:
+    return ", ".join(f"`{f['path']}` (+{f['added']} −{f['removed']})" for f in outcome.result.files) or "none"
+
+
+def pr_title(number: int, issue_title: str) -> str:
+    return f"Fix #{number}: {issue_title[:180]}"
+
+
+def pr_body(*, number: int, outcome: Outcome, model: str, max_attempts: int) -> str:
+    check = outcome.checks[-1]
+    sub = outcome.result.submission
+    before = check["before"]["failed"][0] if check["before"]["failed"] else {}
+    already = check.get("baseline_failing") or []
+    suite = f"{check['suite_passed']} passed, no new failures"
+    if already:
+        suite += f" ({len(already)} already failing before this change, left out of the verdict)"
+    if check.get("flaky"):
+        suite += f"; flaky on re-run: {', '.join(check['flaky'])}"
+    rows = [
+        ("Reproducing test", f"`{check['reproducing_test']}`"),
+        ("Before the fix", f"fails with `{before.get('exception') or 'an error'}`"),
+        ("After the fix", "passes"),
+        ("Whole suite", suite),
+        ("Attempts", f"{outcome.result.attempts} of {max_attempts}"),
+        ("Tool calls", str(outcome.result.tool_calls)),
+        ("Model", f"`{model}`"),
+        ("Cost", _cost(outcome)),
+        ("Files changed", _files(outcome)),
+    ]
+    table = "\n".join(["| | |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)])
+    return "\n".join(
+        [
+            f"Fixes #{number}.",
+            "",
+            "The runner checked this change in a fresh container built from the base commit: "
+            "the reproducing test fails without the fix and passes with it, and the whole suite has no new failures.",
+            "",
+            table,
+            "",
+            "### The agent's plan",
+            "Written by the model; shown as plain text.",
+            "",
+            quoted(sub.plan if sub else ""),
+            "",
+            f"Run `{outcome.result.run_id}` · base commit `{outcome.base_commit[:12]}`",
+            "",
+            "Opened as a draft by issue-to-pr. A person reviews and merges.",
+        ]
+    )
+
+
+def failure_comment(*, outcome: Outcome, model: str, label: str) -> str:
+    r = outcome.result
+    if outcome.setup_error:
+        detail = "The repository's dependencies failed to install, so the agent was not started."
+        tail = quoted(outcome.setup_error[-1200:])
+    else:
+        detail = f"Status: `{r.status}`. The runner's reason:"
+        tail = quoted(r.reason or "none given")
+    tried = r.submission.plan if r.submission else ""
+    parts = [
+        "issue-to-pr could not produce a verified fix for this issue.",
+        "",
+        detail,
+        "",
+        tail,
+        "",
+        f"Attempts: {r.attempts} · tool calls: {r.tool_calls} · model: `{model}` · cost: {_cost(outcome)}",
+    ]
+    if tried:
+        parts += ["", "What the agent last tried, written by the model:", "", quoted(tried)]
+    parts += ["", f"No pull request was opened. The `{label}` label has been removed."]
+    return "\n".join(parts)
+
+
+def summary_of(outcome: Outcome) -> dict[str, Any]:
+    return {"status": outcome.result.status, "ready_for_pr": outcome.ready_for_pr, "run_id": outcome.result.run_id}

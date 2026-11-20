@@ -1,0 +1,30 @@
+# A benchmark task's prebuilt image, made ready for the agent: the MCP runtime
+# is added, the repository's git history is replaced by one snapshot commit, and
+# the working copy is handed to the unprivileged agent user.
+ARG TASK_IMAGE
+
+FROM python:3.12-slim-bookworm AS mcp-runtime
+COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /usr/local/bin/uv
+ENV UV_HTTP_TIMEOUT=300 UV_HTTP_RETRIES=8
+RUN uv python install 3.12 --install-dir /opt/mcp/install \
+ && mv /opt/mcp/install/cpython-3.12.*-linux-* /opt/mcp/python \
+ && rm -rf /opt/mcp/install \
+ && uv pip install --python /opt/mcp/python/bin/python3 --break-system-packages --no-cache "mcp==2.3.0" "pydantic>=2.14"
+COPY mcp/ /opt/mcp/lib/issue_to_pr/
+
+FROM ${TASK_IMAGE}
+ARG WORKDIR=/testbed
+USER root
+COPY --from=mcp-runtime /opt/mcp /opt/mcp
+# History is dropped so the agent cannot look up the real fix in a later commit.
+RUN (id -u 1000 >/dev/null 2>&1 || useradd --create-home --uid 1000 agent) \
+ && cd "${WORKDIR}" \
+ && rm -rf .git \
+ && git init -q \
+ && git add -A \
+ && git -c user.name=runner -c user.email=runner@localhost -c commit.gpgsign=false commit -q -m base \
+ && printf '%s\n' '*.egg-info/' '__pycache__/' '*.pyc' '.pytest_cache/' '.eggs/' >> .git/info/exclude \
+ && chown -R 1000:1000 "${WORKDIR}"
+WORKDIR ${WORKDIR}
+USER 1000
+CMD ["sleep", "infinity"]

@@ -227,7 +227,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--test-cmd", default=f"{shlex.quote(sys.executable)} -m pytest")
+    parser.add_argument("--once", action="store_true", help="run once, print the result as JSON, and exit (for the runner)")
+    parser.add_argument("--select", action="append", default=[], help="with --once: a test id, file or directory")
+    parser.add_argument("--timeout", type=float, default=1200)
     args = parser.parse_args()
+    if args.once:
+        result = run_pytest(args.root, split_command(args.test_cmd), args.select, args.timeout)
+        print(result.model_dump_json())
+        return
     build_server(args.root, split_command(args.test_cmd)).run("stdio")
 
 

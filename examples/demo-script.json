@@ -1,0 +1,78 @@
+[
+  {
+    "text": "Looking for the formatter.",
+    "tool_calls": [
+      [
+        "search_code",
+        {
+          "pattern": "def format_duration"
+        }
+      ]
+    ]
+  },
+  {
+    "tool_calls": [
+      [
+        "read_file",
+        {
+          "path": "durations/__init__.py",
+          "start_line": 26
+        }
+      ]
+    ]
+  },
+  {
+    "text": "Adding a test that shows the bug.",
+    "tool_calls": [
+      [
+        "apply_patch",
+        {
+          "patch": "--- /dev/null\n+++ b/tests/test_issue_seconds.py\n@@ -0,0 +1,5 @@\n+from durations import format_duration\n+\n+\n+def test_keeps_seconds_after_minutes():\n+    assert format_duration(90) == \"1m30s\"\n"
+        }
+      ]
+    ]
+  },
+  {
+    "tool_calls": [
+      [
+        "run_tests",
+        {
+          "selection": [
+            "tests/test_issue_seconds.py::test_keeps_seconds_after_minutes"
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "text": "It fails with an assertion. Fixing.",
+    "tool_calls": [
+      [
+        "apply_patch",
+        {
+          "patch": "--- a/durations/__init__.py\n+++ b/durations/__init__.py\n@@ -36,4 +36,4 @@ def format_duration(seconds: int) -> str:\n         parts.append(f\"{minutes}m\")\n-    if not parts:\n+    if secs or not parts:\n         parts.append(f\"{secs}s\")\n     return \"\".join(parts)\n"
+        }
+      ]
+    ]
+  },
+  {
+    "tool_calls": [
+      [
+        "run_tests",
+        {}
+      ]
+    ]
+  },
+  {
+    "tool_calls": [
+      [
+        "submit",
+        {
+          "plan": "format_duration only added seconds when nothing else was there.",
+          "reproducing_test": "tests/test_issue_seconds.py::test_keeps_seconds_after_minutes",
+          "summary": "Keep seconds after minutes."
+        }
+      ]
+    ]
+  }
+]

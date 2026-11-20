@@ -1,0 +1,141 @@
+"""One job: an issue that asked for a fix becomes a draft pull request, or a comment.
+
+The runner holds the only credential. It clones and pushes outside the sandbox;
+the sandbox only ever sees the code, and only the patch comes back out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import os
+import subprocess
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..agent.runner import Budget
+from ..issue import Issue
+from ..llm import LLM, make_llm
+from ..orchestrate import solve_issue
+from ..store import RunStore
+from .api import GitHub, new_client
+from .text import failure_comment, pr_body, pr_title
+
+log = logging.getLogger("issue_to_pr.worker")
+
+
+@dataclass(frozen=True)
+class Job:
+    owner: str
+    repo: str
+    number: int
+    installation_id: int
+    trigger: str  # "label" or "comment"
+    requested_by: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.owner}/{self.repo}#{self.number}"
+
+
+@dataclass
+class WorkerConfig:
+    model: str = "anthropic:claude-opus-5-5"
+    label: str = "agent:fix"
+    budget: Budget = field(default_factory=Budget)
+    test_cmd: str = "python -m pytest"
+    install_cmd: str = "pip install --no-cache-dir -e ."
+    db: Path = Path("runs") / "runs.sqlite3"
+    bot_name: str = "issue-to-pr"
+    bot_email: str = "issue-to-pr@users.noreply.github.com"
+    llm_factory: Callable[[str], LLM] = make_llm
+    transport: httpx.BaseTransport | None = None  # tests swap in a fake GitHub
+
+
+def _git_env(token: str) -> dict[str, str]:
+    """Pass the token as an HTTP header through the environment, never in a URL, argument or config file."""
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    env = dict(os.environ)
+    env.update(
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+        GIT_CONFIG_VALUE_0=f"AUTHORIZATION: basic {basic}",
+        GIT_TERMINAL_PROMPT="0",
+    )
+    return env
+
+
+def _git(cwd: Path, *args: str, env: dict[str, str], input: bytes | None = None) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, env=env, input=input, capture_output=True, timeout=600)
+    if done.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode('utf-8', 'replace')[-1000:]}")
+    return done.stdout.decode("utf-8", "replace")
+
+
+def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
+    """Handle one job end to end. Returns what happened, for logs and tests."""
+    client = new_client(cfg.transport)
+    gh = GitHub(job.owner, job.repo, token, client)
+    try:
+        if job.trigger == "comment" and not gh.can_write(job.requested_by):
+            log.info("ignoring %s: %s cannot write to the repository", job.key, job.requested_by)
+            return {"status": "ignored", "reason": "requester lacks write access"}
+
+        info = gh.repository()
+        data = gh.issue(job.number)
+        comments = tuple(c.get("body") or "" for c in gh.comments(job.number))
+        issue = Issue(job.number, data.get("title") or "", data.get("body") or "", comments, data.get("html_url", ""))
+        env = _git_env(token)
+
+        with tempfile.TemporaryDirectory(prefix="itp-clone-") as tmp:
+            clone = Path(tmp) / "repo"
+            _git(Path(tmp), "clone", "--depth", "1", "--branch", info["default_branch"], info["clone_url"], str(clone), env=env)
+            llm = cfg.llm_factory(cfg.model)
+            outcome = asyncio.run(
+                solve_issue(
+                    repo=clone,
+                    issue=issue,
+                    llm=llm,
+                    store=RunStore(cfg.db),
+                    repository=f"{job.owner}/{job.repo}",
+                    budget=cfg.budget,
+                    test_cmd=cfg.test_cmd,
+                    install_cmd=cfg.install_cmd,
+                )
+            )
+            model = llm.spec
+            if outcome.ready_for_pr:
+                branch = f"agent/issue-{job.number}"
+                ident = ["-c", f"user.name={cfg.bot_name}", "-c", f"user.email={cfg.bot_email}", "-c", "commit.gpgsign=false"]
+                _git(clone, "switch", "-c", branch, env=env)
+                _git(clone, "apply", "--index", "--whitespace=nowarn", "-", env=env, input=outcome.patch.encode("utf-8"))
+                # The commit message is the runner's own text; no model output goes into git history.
+                _git(
+                    clone, *ident, "commit", "-q",
+                    "-m", pr_title(job.number, issue.title),
+                    "-m", f"Verified by issue-to-pr run {outcome.result.run_id}.",
+                    env=env,
+                )
+                _git(clone, "push", "--force", "origin", f"HEAD:refs/heads/{branch}", env=env)
+                pr = gh.open_pull_request(
+                    head=branch,
+                    base=info["default_branch"],
+                    title=pr_title(job.number, issue.title),
+                    body=pr_body(number=job.number, outcome=outcome, model=model, max_attempts=cfg.budget.max_attempts),
+                )
+                RunStore(cfg.db).finish_run(outcome.result.run_id, pr_url=pr.get("html_url"), status="resolved")
+                gh.comment(job.number, f"Opened draft pull request {pr.get('html_url')} with a verified fix.")
+                result = {"status": "pull_request", "url": pr.get("html_url"), "run_id": outcome.result.run_id}
+            else:
+                gh.comment(job.number, failure_comment(outcome=outcome, model=model, label=cfg.label))
+                result = {"status": "commented", "outcome": outcome.result.status, "run_id": outcome.result.run_id}
+        gh.remove_label(job.number, cfg.label)
+        return result
+    finally:
+        client.close()

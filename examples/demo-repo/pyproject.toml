@@ -1,0 +1,8 @@
+[project]
+name = "durations"
+version = "0.1.0"
+description = "Parse and format durations such as 1h30m"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

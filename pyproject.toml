@@ -9,10 +9,13 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.11.0",
+    "fastapi>=0.165.0",
     "google-genai>=3.6.1",
+    "httpx>=0.28.1",
     "mcp>=2.3",
     "openai>=3.57.0",
     "pydantic>=2.14.4",
+    "pyjwt[crypto]>=2.15.1",
 ]
 
 [project.scripts]

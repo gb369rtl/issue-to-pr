@@ -27,8 +27,8 @@ These are properties of the build, measured on the machine below. They are not a
 
 | What | Result |
 |---|---|
-| Test suite | 65 of 65 passed in 197.8 s, including the 14 Docker tests (`uv run pytest`, 2026-11-20) |
-| First build of a sandbox image (demo repository, empty Docker cache) | 453 s, most of it downloading a standalone Python and packages over a slow connection; later builds reuse the cached layers |
+| Test suite | 65 of 65 passed, including the 14 Docker tests (`uv run pytest`, 2026-11-20, Python 3.15.2, sandbox on `python:3.15-slim-trixie`). The first run after moving the sandbox to that base took 757.6 s, most of it building the sandbox images; with the images cached the same suite took 197.8 s on the earlier Python 3.12 base |
+| First build of a sandbox image (demo repository, empty Docker cache, on the earlier `python:3.12-slim-bookworm` base) | 453 s, most of it downloading a standalone Python and packages over a slow connection; later builds reuse the cached layers |
 | Hostile-issue test | every probe failed inside the sandbox: DNS lookup, outbound TCP to 1.1.1.1:443, the Docker host, a write to `/usr/local/lib`, `sudo`, reading git history (1 commit visible), and host secrets in the environment (none present) |
 
 ## Machine
@@ -37,7 +37,7 @@ These are properties of the build, measured on the machine below. They are not a
 - Memory: 16 GB (Docker Desktop's WSL 2 VM: 8 GB)
 - GPU: NVIDIA GeForce RTX 3050 6 GB Laptop GPU (not used by this project)
 - OS: Windows 11 Home; Docker Desktop with Docker Engine 29.1.3 on WSL 2
-- Python 3.12.6; MCP Python SDK 2.3.0
+- Python 3.15.2 (host and the sandbox's MCP runtime); MCP Python SDK 2.3.0; uv 0.13.9
 
 ## Model
 

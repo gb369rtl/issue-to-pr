@@ -44,8 +44,11 @@ async def solve_issue(
     base_image: str = "python:3.12-slim-bookworm",
     effort: str | None = "high",
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    sandbox: DockerSandbox | None = None,
+    require_reproduction: bool = True,
 ) -> Outcome:
-    sandbox = DockerSandbox(
+    """`sandbox` may be passed ready-made (benchmark tasks start from a prebuilt image)."""
+    sandbox = sandbox or DockerSandbox(
         repo=repo, name=repository, test_cmd=test_cmd, install_cmd=install_cmd, base_image=base_image
     )
     try:
@@ -65,7 +68,7 @@ async def solve_issue(
         baseline = Baseline.from_run(await asyncio.to_thread(sandbox.run_tests, []))
         if on_event:
             on_event("baseline", {"passed": baseline.passed, "failing": sorted(baseline.failing)})
-        verifier = ExternalVerifier(sandbox, baseline)
+        verifier = ExternalVerifier(sandbox, baseline, require_reproduction=require_reproduction)
         result = await run_issue(
             issue=issue,
             llm=llm,

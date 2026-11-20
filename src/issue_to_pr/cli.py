@@ -94,6 +94,16 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if result.status == "resolved" else 1
 
 
+def cmd_view(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .viewer.app import create_viewer
+
+    print(f"Run viewer on http://{args.host}:{args.port}/  (runs from {args.db})")
+    uvicorn.run(create_viewer(args.db), host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def cmd_bench_fetch(args: argparse.Namespace) -> int:
     from .bench.tasks import fetch_split, list_splits, save
 
@@ -165,6 +175,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--max-minutes", type=float, default=20.0)
     run.add_argument("--db", type=Path, default=DEFAULT_DB)
     run.set_defaults(func=cmd_run)
+
+    view = sub.add_parser("view", help="open the run viewer")
+    view.add_argument("--db", type=Path, default=DEFAULT_DB)
+    view.add_argument("--host", default="127.0.0.1")
+    view.add_argument("--port", type=int, default=8080)
+    view.set_defaults(func=cmd_view)
 
     bench = sub.add_parser("bench", help="the benchmark: fetch, select, run, grade, report").add_subparsers(dest="step", required=True)
     fetch = bench.add_parser("fetch", help="download SWE-rebench tasks to a JSON Lines file")

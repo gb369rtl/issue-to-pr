@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}issue-to-pr{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,400..500&family=Red+Hat+Text:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+  <main class="sheet">
+    <div class="ticks-top" aria-hidden="true">{% for c in "ABCDEF" %}<span class="tick" style="left: calc(var(--zone) * {{ loop.index0 }} + var(--zone) / 2)">{{ c }}</span>{% endfor %}</div>
+    <div class="ticks-left" aria-hidden="true">{% for r in range(1, 9) %}<span class="tick" style="top: calc(var(--zone) * {{ r - 1 }} + var(--zone) / 2)">{{ r }}</span>{% endfor %}</div>
+    {% block body %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

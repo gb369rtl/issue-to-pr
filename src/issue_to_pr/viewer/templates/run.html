@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}#{{ run.issue_number }} {{ run.issue_title }} · issue-to-pr{% endblock %}
+{% block body %}
+<div class="layout">
+  <div class="main">
+    <header style="margin-bottom: 20px">
+      <p class="mono" style="margin: 0 0 4px"><a href="/">Drawing register</a> / {{ run.id }}</p>
+      <h1>#{{ run.issue_number }} {{ run.issue_title }}</h1>
+    </header>
+
+    <section aria-labelledby="h-stages">
+      <h2 id="h-stages">Stages</h2>
+      <div class="drawing">
+        {% for v in views %}
+        <div class="view {{ v.state }}" id="view-{{ v.key }}">
+          <div class="frame">
+            <div class="count">{{ v.events }}<small>{{ "event" if v.events == 1 else "events" }}</small></div>
+            <div class="state">{% if v.state == "failed" %}did not pass{% elif v.state == "active" %}<span class="elapsed" data-since="{{ run.created_at }}">running</span>{% elif v.state == "idle" %}not reached{% else %}done{% endif %}</div>
+          </div>
+          <div class="caption">{{ v.title }}, view {{ v.column }}</div>
+          {% if v.evidence %}
+          <ul class="evidence">{% for e in v.evidence %}<li title="{{ e }}">{{ e | replace("/", "/&#8203;" | safe) }}</li>{% endfor %}</ul>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    {% if certificate %}
+    <section aria-labelledby="h-cert">
+      <h2 id="h-cert">Test certificate</h2>
+      <table>
+        <thead><tr><th>Test</th><th>Before the change</th><th>After the change</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">{{ certificate.test or "—" }}</td>
+            <td><span class="mark-fail">{{ certificate.before }}</span></td>
+            <td>{% if certificate.after != "—" %}<span class="mark-pass">{{ certificate.after }}</span>{% else %}—{% endif %}</td>
+          </tr>
+          {% if certificate.suite_passed is not none %}
+          <tr>
+            <td>Whole suite, fresh container</td>
+            <td>{{ certificate.baseline_failing | length }} already failing</td>
+            <td>{% if certificate.new_failures %}<span class="mark-fail">✕ {{ certificate.new_failures | length }} new failure(s)</span>{% else %}<span class="mark-pass">✓ {{ certificate.suite_passed }} passed, none new</span>{% endif %}</td>
+          </tr>
+          {% endif %}
+          {% if certificate.flaky %}<tr><td>Flaky on re-run</td><td colspan="2" class="mono">{{ certificate.flaky | join(", ") }}</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </section>
+    {% endif %}
+
+    {% if diff %}
+    <section aria-labelledby="h-diff">
+      <h2 id="h-diff">Change</h2>
+      <div class="diff diff-split">
+        <table>
+          {% for left, right in split %}
+            {% if left and left.kind == "file" %}<tr class="file"><td colspan="6">{{ left.text }}</td></tr>
+            {% elif left and left.kind == "hunk" %}<tr class="hunk"><td colspan="6">{{ left.text }}</td></tr>
+            {% else %}
+            <tr>
+              {% if left %}<td class="no {{ left.kind }}">{{ left.old or "" }}</td><td class="sign {{ left.kind }}">{{ "−" if left.kind == "remove" else "" }}</td><td class="{{ left.kind }}">{{ left.text }}</td>{% else %}<td class="no empty"></td><td class="sign empty"></td><td class="empty"></td>{% endif %}
+              {% if right %}<td class="no {{ right.kind }}">{{ right.new or "" }}</td><td class="sign {{ right.kind }}">{{ "+" if right.kind == "add" else "" }}</td><td class="{{ right.kind }}">{{ right.text }}</td>{% else %}<td class="no empty"></td><td class="sign empty"></td><td class="empty"></td>{% endif %}
+            </tr>
+            {% endif %}
+          {% endfor %}
+        </table>
+      </div>
+      <div class="diff diff-unified">
+        <table>
+          {% for l in diff %}
+            {% if l.kind == "file" %}<tr class="file"><td colspan="4">{{ l.text }}</td></tr>
+            {% elif l.kind == "hunk" %}<tr class="hunk"><td colspan="4">{{ l.text }}</td></tr>
+            {% else %}<tr class="{{ l.kind }}"><td class="no">{{ l.old or "" }}</td><td class="no">{{ l.new or "" }}</td><td class="sign">{{ "−" if l.kind == "remove" else ("+" if l.kind == "add" else "") }}</td><td>{{ l.text }}</td></tr>{% endif %}
+          {% endfor %}
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    <section aria-labelledby="h-log">
+      <h2 id="h-log">Event log</h2>
+      <table class="log">
+        <thead><tr><th>Zone</th><th class="num">t+ s</th><th>Tool</th><th>Arguments</th><th>Result</th><th class="num">ms</th></tr></thead>
+        <tbody id="events" data-run="{{ run.id }}" data-status="{{ run.status }}" data-last="{{ events[-1].seq if events else 0 }}">
+          {% for e in events %}
+          <tr id="{{ e.zone }}" class="{{ 'err' if e.is_error else '' }}">
+            <td><a href="#{{ e.zone }}">{{ e.zone }}</a></td>
+            <td class="num">{{ "%.1f" | format(e.t) }}</td>
+            <td class="mono">{{ e.name }}</td>
+            <td class="args">{{ e.arguments }}</td>
+            <td>{{ e.summary }}</td>
+            <td class="num">{{ "%.0f" | format(e.ms) if e.ms is not none else "" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <aside class="side">
+    <section aria-labelledby="h-rev">
+      <h2 id="h-rev">Revisions</h2>
+      <table>
+        <thead><tr><th>Rev</th><th class="num">t+ s</th><th>Result</th><th class="num">Calls</th><th class="num">Cost</th></tr></thead>
+        <tbody>
+          {% for r in revisions %}
+          <tr>
+            <td class="mono">{{ r.letter }}</td>
+            <td class="num">{{ "%.0f" | format(r.started) }}</td>
+            <td>{% if r.passed %}<span class="mark-pass">✓ verified</span>{% elif r.passed is sameas false %}<span class="mark-fail">✕</span> {{ r.result }}{% else %}{{ r.result }}{% endif %}</td>
+            <td class="num">{{ r.tool_calls }}</td>
+            <td class="num">{{ "$%.2f" | format(r.cost) if r.cost is not none else "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="h-limits">
+      <h2 id="h-limits">Limits used</h2>
+      <div class="limits">
+        {% for l in limits %}
+        <div class="dim{{ ' near' if l.near else '' }}">
+          <span class="label">{{ l.label }}</span>
+          <div class="line" role="img" aria-label="{{ l.label }}: {{ l.text }}{{ ', near limit' if l.near else '' }}">
+            <span class="used" style="width: {{ '%.1f' | format(l.fraction * 100) }}%"></span>
+            <span class="text">{{ l.text }}{{ " · near limit" if l.near else "" }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="title-block">
+      <div class="head"><h2 style="margin: 0">Change sheet</h2></div>
+      <div class="cells">
+        <div class="cell wide"><span class="label">Issue</span><span class="value">#{{ run.issue_number }} {{ run.issue_title }}</span></div>
+        <div class="cell"><span class="label">Repository</span><span class="value">{{ run.repository }}</span></div>
+        <div class="cell"><span class="label">Base commit</span><span class="value">{{ (run.base_commit or "")[:12] }}</span></div>
+        <div class="cell"><span class="label">Model</span><span class="value">{{ config.model or (run.provider ~ ":" ~ run.model) }}</span></div>
+        <div class="cell"><span class="label">Effort</span><span class="value">{{ config.effort or "—" }}</span></div>
+        <div class="cell"><span class="label">Result</span><span class="value status-{{ run.status }}">{{ run.status | replace("_", " ") }}</span></div>
+        <div class="cell"><span class="label">Pull request</span><span class="value">{% if run.pr_url %}<a href="{{ run.pr_url }}">{{ run.pr_url.rsplit("/", 1)[-1] }}</a>{% else %}none{% endif %}</span></div>
+        <div class="cell wide"><span class="label">Run</span><span class="value">{{ run.id }} · <a href="/runs/{{ run.id }}/trajectory.jsonl">trajectory</a></span></div>
+      </div>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/live.js" defer></script>{% endblock %}

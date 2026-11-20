@@ -17,7 +17,7 @@ Only the patch ever leaves the container, and the GitHub token never enters it.
 
 ## Requirements
 
-- Python 3.12 and [uv](https://docs.astral.sh/uv/)
+- Python 3.15 and [uv](https://docs.astral.sh/uv/)
 - git
 - Docker (Docker Desktop on Windows and macOS). The first image build downloads a few hundred megabytes; later builds reuse the cached layers.
 - For a real run, a key for one model provider (below). Nothing else needs a key.

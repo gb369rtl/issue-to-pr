@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .agent.launch import LocalLauncher
 from .agent.runner import Budget, run_issue
+from .orchestrate import solve_issue
 from .issue import Issue
 from .llm import default_spec, make_llm
 from .store import RunStore
@@ -38,6 +39,9 @@ def _print_event(kind: str, data: dict) -> None:
         print(f"  [{data['seq']:>3}] verify  attempt {data['attempt']}: {data['summary']}")
     elif kind == "control":
         print(f"  [{data['seq']:>3}] {data['name']}")
+    elif kind == "baseline":
+        failing = ", ".join(data["failing"]) or "none"
+        print(f"  baseline: {data['passed']} passing; already failing: {failing}")
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -46,21 +50,40 @@ def cmd_run(args: argparse.Namespace) -> int:
     llm = make_llm(args.model)
     store = RunStore(args.db)
     budget = Budget(max_usd=args.max_usd, max_seconds=args.max_minutes * 60, max_attempts=args.attempts)
-    launcher = LocalLauncher(root=repo, test_cmd=args.test_cmd) if args.test_cmd else LocalLauncher(root=repo)
-    print(f"Issue #{issue.number}: {issue.title}\nModel: {llm.spec}\n")
-    result = asyncio.run(
-        run_issue(
-            issue=issue,
-            llm=llm,
-            launcher=launcher,
-            store=store,
-            repository=str(repo),
-            base_commit=_git_head(repo),
-            budget=budget,
-            effort=args.effort,
-            on_event=_print_event,
+    print(f"Issue #{issue.number}: {issue.title}\nModel: {llm.spec}\nSandbox: {args.sandbox}\n")
+    if args.sandbox == "docker":
+        outcome = asyncio.run(
+            solve_issue(
+                repo=repo,
+                issue=issue,
+                llm=llm,
+                store=store,
+                repository=repo.name,
+                budget=budget,
+                test_cmd=args.test_cmd or "python -m pytest",
+                install_cmd=args.install_cmd,
+                effort=args.effort,
+                on_event=_print_event,
+            )
         )
-    )
+        result = outcome.result
+        if outcome.setup_error:
+            print("Setup failed before the agent started:\n" + outcome.setup_error[-1500:])
+    else:
+        launcher = LocalLauncher(root=repo, test_cmd=args.test_cmd) if args.test_cmd else LocalLauncher(root=repo)
+        result = asyncio.run(
+            run_issue(
+                issue=issue,
+                llm=llm,
+                launcher=launcher,
+                store=store,
+                repository=repo.name,
+                base_commit=_git_head(repo),
+                budget=budget,
+                effort=args.effort,
+                on_event=_print_event,
+            )
+        )
     cost = f"${result.usage.cost_usd:.4f}" if result.usage.cost_usd is not None else "unknown"
     print(f"\nStatus: {result.status}  attempts: {result.attempts}  tool calls: {result.tool_calls}  cost: {cost}  time: {result.duration_s}s")
     if result.reason:
@@ -81,6 +104,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--model", default=default_spec(), help="provider:model, default from LLM_MODEL")
     run.add_argument("--effort", default="high", help="low | medium | high | xhigh | max")
     run.add_argument("--test-cmd", default=None, help='how to run pytest, e.g. "python -m pytest"')
+    run.add_argument(
+        "--sandbox",
+        choices=["docker", "local"],
+        default="docker",
+        help="docker: locked-down container, verdict computed outside it (default). local: no isolation, development only",
+    )
+    run.add_argument("--install-cmd", default="pip install --no-cache-dir -e .", help="how to install the repository in the image")
     run.add_argument("--attempts", type=int, default=3)
     run.add_argument("--max-usd", type=float, default=5.0)
     run.add_argument("--max-minutes", type=float, default=20.0)

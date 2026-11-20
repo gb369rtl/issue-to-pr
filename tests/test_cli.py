@@ -22,6 +22,8 @@ def test_cli_fixes_the_demo_issue_offline(demo_repo, tmp_path):
             str(demo_repo / "ISSUE.md"),
             "--model",
             f"scripted:{SCRIPT}",
+            "--sandbox",
+            "local",
             "--db",
             str(tmp_path / "runs.sqlite3"),
         ],

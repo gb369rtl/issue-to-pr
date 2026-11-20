@@ -104,7 +104,7 @@ def test_a_task_runs_from_a_prebuilt_image_and_yields_a_prediction(tmp_path):
     ctx = tmp_path / "ctx"
     shutil.copytree(DEMO, ctx / "testbed", ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
     (ctx / "Dockerfile").write_text(
-        "FROM python:3.12-slim-bookworm\n"
+        "FROM python:3.15-slim-trixie\n"
         "RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir pytest\n"
         "COPY testbed /testbed\n"
         "RUN cd /testbed && git init -q && git add -A && git -c user.name=u -c user.email=u@x commit -qm one "

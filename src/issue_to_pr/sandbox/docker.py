@@ -99,7 +99,7 @@ class DockerSandbox:
     name: str = "repo"
     test_cmd: str = "python -m pytest"
     install_cmd: str = "pip install --no-cache-dir -e ."
-    base_image: str = "python:3.12-slim-bookworm"
+    base_image: str = "python:3.15-slim-trixie"
     limits: Limits = field(default_factory=Limits)
     image: str | None = None
     base_commit: str | None = None

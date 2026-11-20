@@ -5,16 +5,16 @@
 #   mcp/   the issue_to_pr package's __init__.py and mcp_servers/ only
 #   repo/  a snapshot of the repository's files, without .git
 
-ARG BASE_IMAGE=python:3.12-slim-bookworm
+ARG BASE_IMAGE=python:3.15-slim-trixie
 
 # The MCP servers get their own self-contained Python under /opt/mcp, so they
 # work whatever Python version the repository under test needs.
-FROM python:3.12-slim-bookworm AS mcp-runtime
-COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /usr/local/bin/uv
+FROM python:3.15-slim-trixie AS mcp-runtime
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 # Generous timeouts and retries, so a build survives a slow network.
 ENV UV_HTTP_TIMEOUT=300 UV_HTTP_RETRIES=8
-RUN uv python install 3.12 --install-dir /opt/mcp/install \
- && mv /opt/mcp/install/cpython-3.12.*-linux-* /opt/mcp/python \
+RUN uv python install 3.15 --install-dir /opt/mcp/install \
+ && mv /opt/mcp/install/cpython-3.15.*-linux-* /opt/mcp/python \
  && rm -rf /opt/mcp/install \
  && uv pip install --python /opt/mcp/python/bin/python3 --break-system-packages --no-cache "mcp==2.3.0" "pydantic>=2.14"
 COPY mcp/ /opt/mcp/lib/issue_to_pr/

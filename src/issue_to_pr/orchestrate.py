@@ -41,7 +41,7 @@ async def solve_issue(
     budget: Budget = Budget(),
     test_cmd: str = "python -m pytest",
     install_cmd: str = "pip install --no-cache-dir -e .",
-    base_image: str = "python:3.12-slim-bookworm",
+    base_image: str = "python:3.15-slim-trixie",
     effort: str | None = "high",
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
     sandbox: DockerSandbox | None = None,

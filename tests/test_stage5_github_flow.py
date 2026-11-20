@@ -73,7 +73,7 @@ def test_a_labelled_issue_becomes_a_draft_pull_request(tmp_path, remote):
 
     [pr] = fake.made("POST", "/pulls")
     assert pr["draft"] is True and pr["head"] == "agent/issue-7" and pr["base"] == "main"
-    assert "| Before the fix | fails with `AssertionError` |" in pr["body"]
+    assert "failed before the change with `AssertionError`" in pr["body"]
     assert fake.made("DELETE", "/labels/agent:fix")
     assert any("Opened draft pull request" in c["body"] for c in fake.made("POST", "/issues/7/comments"))
 

@@ -37,45 +37,49 @@ def pr_title(number: int, issue_title: str) -> str:
     return f"Fix #{number}: {issue_title[:180]}"
 
 
-def pr_body(*, number: int, outcome: Outcome, model: str, max_attempts: int) -> str:
+def pr_body(*, number: int, issue_title: str, outcome: Outcome, model: str, max_attempts: int) -> str:
+    """A change notice: reason, reproduced by, change, verified by, limits used."""
     check = outcome.checks[-1]
     sub = outcome.result.submission
     before = check["before"]["failed"][0] if check["before"]["failed"] else {}
     already = check.get("baseline_failing") or []
-    suite = f"{check['suite_passed']} passed, no new failures"
+    suite = f"whole suite {check['suite_passed']} passed, no new failures"
     if already:
         suite += f" ({len(already)} already failing before this change, left out of the verdict)"
     if check.get("flaky"):
-        suite += f"; flaky on re-run: {', '.join(check['flaky'])}"
-    rows = [
-        ("Reproducing test", f"`{check['reproducing_test']}`"),
-        ("Before the fix", f"fails with `{before.get('exception') or 'an error'}`"),
-        ("After the fix", "passes"),
-        ("Whole suite", suite),
-        ("Attempts", f"{outcome.result.attempts} of {max_attempts}"),
-        ("Tool calls", str(outcome.result.tool_calls)),
-        ("Model", f"`{model}`"),
-        ("Cost", _cost(outcome)),
-        ("Files changed", _files(outcome)),
+        suite += f"; flaky on re-run: {', '.join(f'`{t}`' for t in check['flaky'])}"
+    files = ["| File | Added | Removed |", "|---|---:|---:|"] + [
+        f"| `{f['path']}` | {f['added']} | {f['removed']} |" for f in outcome.result.files
     ]
-    table = "\n".join(["| | |", "|---|---|", *(f"| {k} | {v} |" for k, v in rows)])
     return "\n".join(
         [
+            "> [!NOTE]",
+            "> Opened as a draft by issue-to-pr. A person reviews and merges.",
+            "",
             f"Fixes #{number}.",
             "",
-            "The runner checked this change in a fresh container built from the base commit: "
-            "the reproducing test fails without the fix and passes with it, and the whole suite has no new failures.",
+            f"**Reason for change:** {issue_title[:200]}",
             "",
-            table,
+            f"**Reproduced by:** `{check['reproducing_test']}` failed before the change with "
+            f"`{before.get('exception') or 'an error'}`:",
             "",
-            "### The agent's plan",
-            "Written by the model; shown as plain text.",
+            quoted(before.get("message") or "", limit=600),
+            "",
+            "**Change**",
+            "",
+            *files,
+            "",
+            f"**Verified by:** a fresh container built from base commit `{outcome.base_commit[:12]}`. "
+            f"The reproducing test passes after the change; {suite}.",
+            "",
+            f"**Limits used:** attempt {outcome.result.attempts} of {max_attempts} · "
+            f"{outcome.result.tool_calls} tool calls · {_cost(outcome)} · model `{model}`",
+            "",
+            "**The agent's plan**, written by the model and shown as plain text:",
             "",
             quoted(sub.plan if sub else ""),
             "",
-            f"Run `{outcome.result.run_id}` · base commit `{outcome.base_commit[:12]}`",
-            "",
-            "Opened as a draft by issue-to-pr. A person reviews and merges.",
+            f"Run `{outcome.result.run_id}`",
         ]
     )
 

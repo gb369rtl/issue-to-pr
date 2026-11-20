@@ -127,7 +127,7 @@ def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
                     head=branch,
                     base=info["default_branch"],
                     title=pr_title(job.number, issue.title),
-                    body=pr_body(number=job.number, outcome=outcome, model=model, max_attempts=cfg.budget.max_attempts),
+                    body=pr_body(number=job.number, issue_title=issue.title, outcome=outcome, model=model, max_attempts=cfg.budget.max_attempts),
                 )
                 RunStore(cfg.db).finish_run(outcome.result.run_id, pr_url=pr.get("html_url"), status="resolved")
                 gh.comment(job.number, f"Opened draft pull request {pr.get('html_url')} with a verified fix.")

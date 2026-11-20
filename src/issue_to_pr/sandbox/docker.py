@@ -17,6 +17,7 @@ from ..mcp_servers.testrunner import TestRunResult
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 DOCKERFILE = Path(__file__).with_name("Dockerfile")
+INSTANCE_DOCKERFILE = Path(__file__).with_name("Dockerfile.instance")
 MCP_PYTHON = "/opt/mcp/python/bin/python3"
 MCP_LIB = "/opt/mcp/lib"
 WORKDIR = "/workspace"
@@ -104,9 +105,15 @@ class DockerSandbox:
     base_commit: str | None = None
     container: str | None = None
     volume: str | None = None
+    workdir: str = WORKDIR
+    # Set for benchmark tasks: start from the task's prebuilt image (repository
+    # and environment already inside) instead of building from `repo`.
+    task_image: str | None = None
 
     def build(self, timeout: float = 1800) -> str:
         """Build (or reuse) the image for this repository at HEAD. The network is on here only."""
+        if self.task_image:
+            return self._build_from_task_image(timeout)
         with tempfile.TemporaryDirectory(prefix="itp-build-") as tmp:
             ctx = Path(tmp)
             self.base_commit = _snapshot(self.repo, ctx / "repo")
@@ -139,6 +146,34 @@ class DockerSandbox:
                 raise DependencyInstallError((done.stdout + done.stderr)[-4000:])
         return self.image
 
+    def _build_from_task_image(self, timeout: float) -> str:
+        """Add the MCP runtime and the agent user to a benchmark task's image, and drop its git history."""
+        with tempfile.TemporaryDirectory(prefix="itp-build-") as tmp:
+            ctx = Path(tmp)
+            _mcp_sources(ctx / "mcp")
+            shutil.copyfile(INSTANCE_DOCKERFILE, ctx / "Dockerfile")
+            servers = "".join(p.read_text(encoding="utf-8") for p in sorted((ctx / "mcp").rglob("*.py")))
+            key = hashlib.sha256(
+                "|".join([self.task_image, self.workdir, INSTANCE_DOCKERFILE.read_text(encoding="utf-8"), servers]).encode()
+            ).hexdigest()[:12]
+            self.image = f"itp-task-{_slug(self.name)}:{key}"
+            if _docker("image", "inspect", self.image, check=False).returncode != 0:
+                done = _docker(
+                    "build", "--tag", self.image,
+                    "--build-arg", f"TASK_IMAGE={self.task_image}",
+                    "--build-arg", f"WORKDIR={self.workdir}",
+                    str(ctx), timeout=timeout, check=False,
+                )
+                if done.returncode != 0:
+                    raise DependencyInstallError((done.stdout + done.stderr)[-4000:])
+        self.base_commit = _docker("run", "--rm", "--network", "none", self.image, "git", "-C", self.workdir, "rev-parse", "HEAD").stdout.strip()
+        return self.image
+
+    def remove_image(self) -> None:
+        """Delete this task's derived image, to keep disk use flat across a benchmark."""
+        if self.image:
+            _docker("image", "rm", "--force", self.image, check=False)
+
     def start(self) -> str:
         """Start a container from the image: no network, no privileges, hard limits."""
         if self.image is None:
@@ -163,7 +198,7 @@ class DockerSandbox:
             "--tmpfs",
             f"/tmp:rw,nosuid,nodev,size={self.limits.tmp_size}",
             "--mount",
-            f"type=volume,source={self.volume},target={WORKDIR}",
+            f"type=volume,source={self.volume},target={self.workdir}",
             "--pids-limit",
             str(self.limits.pids),
             "--memory",
@@ -180,12 +215,12 @@ class DockerSandbox:
 
     def exec(self, command: str, timeout: float = 120) -> subprocess.CompletedProcess:
         """Run a command in the container as the agent user (used by the runner, not the model)."""
-        return _docker("exec", "-w", WORKDIR, self.container, "bash", "-lc", command, timeout=timeout, check=False)
+        return _docker("exec", "-w", self.workdir, self.container, "bash", "-lc", command, timeout=timeout, check=False)
 
     def launcher(self) -> DockerLauncher:
         if self.container is None:
             raise SandboxError("start the sandbox first")
-        return DockerLauncher(container=self.container, test_cmd=self.test_cmd)
+        return DockerLauncher(container=self.container, test_cmd=self.test_cmd, workdir=self.workdir)
 
     def export_patch(self) -> str:
         """The change the agent made, as a patch. Only this ever leaves the sandbox."""
@@ -200,15 +235,15 @@ class DockerSandbox:
         if not patch.strip():
             return subprocess.CompletedProcess([], 0, "", "")
         return _docker(
-            "exec", "-i", "-w", WORKDIR, self.container, "git", "apply", "--whitespace=nowarn", "-",
+            "exec", "-i", "-w", self.workdir, self.container, "git", "apply", "--whitespace=nowarn", "-",
             input=patch, check=False,
         )
 
     def run_tests(self, selection: list[str] | None = None, timeout: float = 1200) -> TestRunResult:
         """Run the suite, or a selection, through the tests server's one-shot mode."""
         args = [
-            "exec", "-w", WORKDIR, "--env", f"PYTHONPATH={MCP_LIB}", self.container, MCP_PYTHON,
-            "-m", "issue_to_pr.mcp_servers.testrunner", "--root", WORKDIR, "--test-cmd", self.test_cmd,
+            "exec", "-w", self.workdir, "--env", f"PYTHONPATH={MCP_LIB}", self.container, MCP_PYTHON,
+            "-m", "issue_to_pr.mcp_servers.testrunner", "--root", self.workdir, "--test-cmd", self.test_cmd,
             "--once", "--timeout", str(timeout),
         ]
         for item in selection or []:
@@ -223,6 +258,7 @@ class DockerSandbox:
         return DockerSandbox(
             repo=self.repo, name=self.name, test_cmd=self.test_cmd, install_cmd=self.install_cmd,
             base_image=self.base_image, limits=self.limits, image=self.image, base_commit=self.base_commit,
+            workdir=self.workdir, task_image=self.task_image,
         )
 
     def inspect(self) -> dict:
@@ -250,13 +286,14 @@ class DockerLauncher:
 
     container: str
     test_cmd: str = "python -m pytest"
+    workdir: str = WORKDIR
 
     def params(self, server: str) -> StdioServerParameters:
         args = [
             "exec",
             "-i",
             "-w",
-            WORKDIR,
+            self.workdir,
             "--env",
             f"PYTHONPATH={MCP_LIB}",
             self.container,
@@ -264,7 +301,7 @@ class DockerLauncher:
             "-m",
             f"issue_to_pr.mcp_servers.{server}",
             "--root",
-            WORKDIR,
+            self.workdir,
         ]
         if server == "testrunner":
             args += ["--test-cmd", self.test_cmd]

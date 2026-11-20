@@ -49,6 +49,9 @@ class ExternalVerifier:
     sandbox: DockerSandbox
     baseline: Baseline
     max_changed_lines: int = 300
+    # Off only for the gate ablation in the benchmark: the patch then needs no
+    # reproducing test, just a source change that keeps the suite green.
+    require_reproduction: bool = True
     last_patch: str = ""
     checks: list[dict[str, Any]] = field(default_factory=list)
 
@@ -73,7 +76,7 @@ class ExternalVerifier:
                 {"stage": "rules", "violations": [vars(v) for v in violations]},
             )
         tests_part, source_part = split_patch(patch)
-        if not tests_part:
+        if not tests_part and self.require_reproduction:
             return Verdict(False, "No test was added or changed. Reproduce the issue with a test first.", {"stage": "reproduce"})
         if not source_part:
             return Verdict(False, "Only tests changed: the source still has the bug.", {"stage": "fix"})
@@ -83,14 +86,15 @@ class ExternalVerifier:
         try:
             if box.apply_patch(tests_part).returncode != 0:
                 return Verdict(False, "The test changes do not apply to a clean checkout.", {"stage": "apply"})
-            before = box.run_tests([repro])
-            problem = _reproduction_problem(before, repro)
-            if problem:
-                return Verdict(False, problem, {"stage": "reproduce", "before": _brief(before)})
+            before = box.run_tests([repro]) if repro else box.run_tests([])
+            if self.require_reproduction:
+                problem = _reproduction_problem(before, repro)
+                if problem:
+                    return Verdict(False, problem, {"stage": "reproduce", "before": _brief(before)})
             if box.apply_patch(source_part).returncode != 0:
                 return Verdict(False, "The source changes do not apply to a clean checkout.", {"stage": "apply"})
-            after = box.run_tests([repro])
-            if repro not in after.passed:
+            after = box.run_tests([repro]) if repro else before
+            if repro and repro not in after.passed:
                 rerun = box.run_tests([repro])
                 flaky = repro in rerun.passed
                 return Verdict(

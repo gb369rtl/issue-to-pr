@@ -94,6 +94,55 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if result.status == "resolved" else 1
 
 
+def cmd_bench_fetch(args: argparse.Namespace) -> int:
+    from .bench.tasks import fetch_split, list_splits, save
+
+    splits = args.split or list_splits(args.dataset)
+    tasks = [t for split in splits for t in fetch_split(args.dataset, split)]
+    save(tasks, args.out)
+    print(f"{len(tasks)} tasks from {len(splits)} split(s) -> {args.out}")
+    return 0
+
+
+def cmd_bench_select(args: argparse.Namespace) -> int:
+    from .bench.tasks import load, save, select
+
+    chosen = select(load(args.tasks), args.n, created_after=args.created_after, seed=args.seed, per_repo=args.per_repo)
+    save(chosen, args.out)
+    print(f"{len(chosen)} tasks from {len({t.repo for t in chosen})} repositories -> {args.out}")
+    return 0
+
+
+def cmd_bench_run(args: argparse.Namespace) -> int:
+    from .bench.run import run_bench
+    from .bench.tasks import load
+
+    budget = Budget(max_usd=args.max_usd, max_seconds=args.max_minutes * 60)
+    run_bench(
+        load(args.tasks), lambda: make_llm(args.model), args.out, budget=budget, gate=not args.no_gate,
+        workdir=args.workdir, effort=args.effort, prune=args.prune,
+    )
+    return 0
+
+
+def cmd_bench_grade(args: argparse.Namespace) -> int:
+    from .bench.grade import grade
+
+    print(grade(args.run_dir, harness_python=args.harness_python, dataset=args.dataset, split=args.split))
+    return 0
+
+
+def cmd_bench_report(args: argparse.Namespace) -> int:
+    from .bench.grade import GradeReport
+    from .bench.report import load_records, summarize
+
+    baseline = GradeReport.from_file(args.baseline_grade) if args.baseline_grade else None
+    summary = summarize(load_records(args.run_dir), GradeReport.from_file(args.grade), baseline)
+    print(summary.markdown)
+    (args.run_dir / "summary.json").write_text(json.dumps(summary.rows, indent=2), encoding="utf-8")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="issue-to-pr", description="Turn an issue into a tested fix.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -116,6 +165,43 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--max-minutes", type=float, default=20.0)
     run.add_argument("--db", type=Path, default=DEFAULT_DB)
     run.set_defaults(func=cmd_run)
+
+    bench = sub.add_parser("bench", help="the benchmark: fetch, select, run, grade, report").add_subparsers(dest="step", required=True)
+    fetch = bench.add_parser("fetch", help="download SWE-rebench tasks to a JSON Lines file")
+    fetch.add_argument("--dataset", default="nebius/SWE-rebench-leaderboard")
+    fetch.add_argument("--split", action="append", help="split to download; repeat for several; default: all")
+    fetch.add_argument("--out", type=Path, default=Path("bench/tasks/all.jsonl"))
+    fetch.set_defaults(func=cmd_bench_fetch)
+    select = bench.add_parser("select", help="draw a fixed sample of tasks")
+    select.add_argument("--tasks", type=Path, default=Path("bench/tasks/all.jsonl"))
+    select.add_argument("--n", type=int, default=50)
+    select.add_argument("--created-after", default="2026-07-01", help="keep tasks created after the model's training cutoff")
+    select.add_argument("--per-repo", type=int, default=3)
+    select.add_argument("--seed", type=int, default=2026)
+    select.add_argument("--out", type=Path, default=Path("bench/tasks/sample.jsonl"))
+    select.set_defaults(func=cmd_bench_select)
+    brun = bench.add_parser("run", help="run the agent over the sample and write predictions")
+    brun.add_argument("--tasks", type=Path, default=Path("bench/tasks/sample.jsonl"))
+    brun.add_argument("--out", type=Path, required=True, help="run directory (resumes if it exists)")
+    brun.add_argument("--model", default=default_spec())
+    brun.add_argument("--effort", default="high")
+    brun.add_argument("--no-gate", action="store_true", help="ablation: accept fixes without a reproducing test")
+    brun.add_argument("--max-usd", type=float, default=5.0)
+    brun.add_argument("--max-minutes", type=float, default=30.0)
+    brun.add_argument("--workdir", default="/testbed")
+    brun.add_argument("--prune", action="store_true", help="delete each task's images afterwards to save disk")
+    brun.set_defaults(func=cmd_bench_run)
+    bgrade = bench.add_parser("grade", help="grade predictions with the SWE-rebench harness")
+    bgrade.add_argument("--run-dir", type=Path, required=True)
+    bgrade.add_argument("--harness-python", required=True, help="python of the environment holding the harness")
+    bgrade.add_argument("--dataset", default="nebius/SWE-rebench-leaderboard")
+    bgrade.add_argument("--split", default=None)
+    bgrade.set_defaults(func=cmd_bench_grade)
+    breport = bench.add_parser("report", help="print the results table")
+    breport.add_argument("--run-dir", type=Path, required=True)
+    breport.add_argument("--grade", type=Path, required=True, help="the harness summary JSON for this run")
+    breport.add_argument("--baseline-grade", type=Path, default=None, help="the harness summary JSON for the baseline")
+    breport.set_defaults(func=cmd_bench_report)
     args = parser.parse_args(argv)
     return args.func(args)
 

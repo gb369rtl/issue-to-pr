@@ -143,12 +143,14 @@ def outcome(plan: str, status: str = "resolved") -> Outcome:
 
 def test_pr_body_shows_evidence_and_quotes_model_text():
     hostile = "Fixed. ![x](https://evil.example/?d=secret) @everyone ```\n</details> [click](http://x)"
-    body = pr_body(number=7, outcome=outcome(hostile), model="anthropic:claude-opus-5-5", max_attempts=3)
-    assert body.startswith("Fixes #7.")
-    assert "| Before the fix | fails with `AssertionError` |" in body
-    assert "| Cost | $0.12 |" in body
-    # The model's text sits in one text block that it cannot close.
-    block = body.split("```text\n", 1)[1].split("\n```", 1)[0]
+    body = pr_body(number=7, issue_title="Seconds go missing", outcome=outcome(hostile), model="anthropic:claude-opus-5-5", max_attempts=3)
+    assert body.startswith("> [!NOTE]") and "Fixes #7." in body
+    assert "**Reason for change:** Seconds go missing" in body
+    assert "failed before the change with `AssertionError`" in body
+    assert "| `durations/__init__.py` | 1 | 1 |" in body
+    assert "attempt 1 of 3 · 6 tool calls · $0.12" in body
+    # The model's plan sits in a text block that it cannot close.
+    block = body.split("shown as plain text:\n\n```text\n", 1)[1].split("\n```", 1)[0]
     assert "![x](https://evil.example/?d=secret)" in block and "```" not in block
 
 

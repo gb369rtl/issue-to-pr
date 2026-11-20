@@ -1,0 +1,145 @@
+/* Blueline: a run is an engineering change, drawn as a diazo blueline print.
+   One Prussian ink on blue-white stock. Red and green appear only for test state. */
+
+:root {
+  --sheet: #F4F7FA;
+  --panel: #E6EDF4;
+  --ink: #12355B;
+  --ink-2: #44617F;
+  --lineno: #536E8A;
+  --rule: #6F8BA8;
+  --grid: #C9DAEA;
+  --fail: #B3261E;
+  --fail-bg: #FBE6E3;
+  --fail-on-bg: #9B1C14;
+  --pass: #1E6B3A;
+  --pass-bg: #E2F0E6;
+  --pass-on-bg: #1A5E33;
+  --focus: #B45309;
+  --mono: "Martian Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --text: "Red Hat Text", system-ui, sans-serif;
+  --zone: 160px;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 24px; }
+body {
+  margin: 0;
+  background: var(--sheet);
+  color: var(--ink);
+  font: 400 15px/24px var(--text);
+  font-variant-numeric: tabular-nums;
+}
+a { color: var(--ink); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+h1, h2, h3 { font-weight: 600; margin: 0; letter-spacing: 0; }
+h1 { font-size: 22px; line-height: 30px; }
+h2 { font-size: 16px; line-height: 24px; margin-bottom: 12px; }
+code, .mono { font-family: var(--mono); font-size: 13px; }
+
+/* The sheet: a 1px frame inset 16px, zone ticks on the top and left edges. */
+.sheet {
+  position: relative;
+  margin: 16px;
+  border: 1px solid var(--ink);
+  padding: 44px 40px 40px 44px;
+  min-height: calc(100vh - 32px);
+}
+.ticks-top, .ticks-left { position: absolute; pointer-events: none; }
+.ticks-top { top: 0; left: 44px; right: 0; height: 28px; }
+.ticks-left { left: 0; top: 44px; bottom: 0; width: 28px; }
+.tick { position: absolute; font: 400 11px/14px var(--mono); color: var(--ink-2); }
+.ticks-top .tick { top: 6px; transform: translateX(-50%); }
+.ticks-top .tick::after { content: ""; position: absolute; left: 50%; top: 16px; width: 1px; height: 6px; background: var(--rule); }
+.ticks-left .tick { left: 9px; transform: translateY(-50%); }
+
+.layout { display: grid; gap: 32px; }
+@media (min-width: 1280px) {
+  .layout { grid-template-columns: minmax(0, 1fr) 360px; }
+  .side { display: flex; flex-direction: column; gap: 32px; }
+  .side .title-block { margin-top: auto; }
+}
+@media (max-width: 1279px) {
+  .side { display: flex; flex-direction: column-reverse; gap: 24px; }
+}
+
+/* Title block: label over value, cells divided by ink rules. */
+.title-block { border: 1px solid var(--ink); background: var(--sheet); }
+.title-block .head { padding: 10px 12px; border-bottom: 1px solid var(--ink); }
+.cells { display: grid; grid-template-columns: 1fr 1fr; }
+.cell { padding: 6px 12px 8px; border-bottom: 1px solid var(--ink); }
+.cell:nth-child(odd) { border-right: 1px solid var(--ink); }
+.cell.wide { grid-column: 1 / -1; border-right: 0; }
+.cell .label { display: block; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.cell .value { font: 400 13px/20px var(--mono); font-variation-settings: "wdth" 100; overflow-wrap: anywhere; }
+.cells .cell:nth-last-child(-n+1) { border-bottom: 0; }
+
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-weight: 500; font-size: 12px; line-height: 16px; color: var(--ink-2); padding: 6px 8px; border-bottom: 1px solid var(--ink); }
+td { padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-size: 13px; }
+
+/* Stage views: bordered, square, no shadow, captioned underneath. */
+.drawing { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; margin: 8px 0 36px; }
+@media (max-width: 1100px) { .drawing { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .drawing { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.view .frame { border: 1px solid var(--ink); min-height: 92px; padding: 10px 12px; }
+.view.idle .frame { border-style: dashed; border-color: var(--rule); color: var(--ink-2); }
+.view.failed .frame { border-color: var(--fail); }
+.view .count { font: 500 22px/28px var(--mono); }
+.view .count small { font: 400 12px/16px var(--text); color: var(--ink-2); margin-left: 4px; }
+.view.failed .state { color: var(--fail); }
+.view .caption { font-size: 12px; line-height: 16px; color: var(--ink-2); margin-top: 6px; }
+.view .evidence { list-style: none; margin: 10px 0 0 12px; padding: 0 0 0 12px; border-left: 1px solid var(--ink); }
+.view .evidence li { font: 400 12px/18px var(--mono); font-variation-settings: "wdth" 75; overflow-wrap: anywhere; position: relative; }
+.view .evidence li::before { content: ""; position: absolute; left: -12px; top: 9px; width: 8px; height: 1px; background: var(--ink); }
+.elapsed { font: 400 12px/16px var(--mono); color: var(--ink-2); }
+
+/* Limits as dimension lines: the bar spans the limit, arrowheads mark the used length. */
+.limits { display: grid; gap: 14px; }
+.dim { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; }
+.dim .label { font-size: 13px; color: var(--ink-2); }
+.dim .line { position: relative; height: 22px; border-left: 1px solid var(--ink); border-right: 1px solid var(--rule); }
+.dim .line::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 1px; background: var(--rule); }
+.dim .used { position: absolute; left: 0; top: 4px; height: 7px; border-top: 1px solid var(--ink); }
+.dim .used::after { content: ""; position: absolute; right: -1px; top: -4px; border: 4px solid transparent; border-left: 6px solid var(--ink); border-right: 0; }
+.dim .text { position: absolute; left: 6px; top: 10px; font: 400 12px/14px var(--mono); white-space: nowrap; }
+.dim.near .used { border-top-color: var(--fail); }
+.dim.near .used::after { border-left-color: var(--fail); }
+.dim.near .text { color: var(--fail); }
+
+/* The test certificate. */
+.mark-fail { color: var(--fail-on-bg); background: var(--fail-bg); padding: 1px 6px; font-family: var(--mono); font-size: 12px; }
+.mark-pass { color: var(--pass-on-bg); background: var(--pass-bg); padding: 1px 6px; font-family: var(--mono); font-size: 12px; }
+
+/* Diffs: removed lines tinted and hatched in the gutter (the drafting mark for cut material). */
+.diff { border: 1px solid var(--ink); overflow-x: auto; margin-bottom: 36px; }
+.diff table { font: 400 13px/20px var(--mono); font-variation-settings: "wdth" 87.5; }
+.diff td { border: 0; padding: 0 8px; white-space: pre; vertical-align: top; }
+.diff .no { color: var(--lineno); text-align: right; width: 1%; user-select: none; }
+.diff .sign { width: 12px; padding: 0 2px; user-select: none; text-align: center; }
+.diff .remove { background: var(--fail-bg); }
+.diff .remove .sign { background: repeating-linear-gradient(45deg, var(--fail-bg) 0 3px, #E8B4AD 3px 4px); color: var(--fail-on-bg); }
+.diff .add { background: var(--pass-bg); }
+.diff .add .sign { color: var(--pass-on-bg); }
+.diff .file td { padding: 8px; border-bottom: 1px solid var(--ink); background: var(--panel); font-weight: 500; white-space: normal; }
+.diff .hunk td { color: var(--ink-2); padding: 4px 8px; }
+.diff .empty { background: var(--panel); }
+.diff-split { display: none; }
+@media (min-width: 1200px) {
+  .diff-split { display: block; }
+  .diff-unified { display: none; }
+}
+
+/* Event log and the register of runs. */
+.log td:first-child a { font-family: var(--mono); font-size: 12px; text-decoration: none; }
+.log tr:target td { background: var(--panel); }
+.log .err td { color: var(--fail-on-bg); }
+.log .args { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.status-resolved { color: var(--pass); }
+.status-failed, .status-error, .status-gave_up, .status-out_of_budget, .status-refused, .status-setup_failed { color: var(--fail); }
+section { margin-bottom: 36px; }
+.lede { color: var(--ink-2); max-width: 70ch; }
+.new { animation: fade 120ms linear; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .new { animation: none; } }

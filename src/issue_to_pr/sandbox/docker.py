@@ -1,0 +1,275 @@
+"""The Docker sandbox: one image per repository, one locked-down container per run."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from mcp import StdioServerParameters
+
+from ..mcp_servers.testrunner import TestRunResult
+
+PACKAGE_DIR = Path(__file__).resolve().parents[1]
+DOCKERFILE = Path(__file__).with_name("Dockerfile")
+MCP_PYTHON = "/opt/mcp/python/bin/python3"
+MCP_LIB = "/opt/mcp/lib"
+WORKDIR = "/workspace"
+
+
+class SandboxError(RuntimeError):
+    pass
+
+
+class DependencyInstallError(SandboxError):
+    """The image could not be built, usually because dependencies failed to install."""
+
+    def __init__(self, log_tail: str):
+        super().__init__("building the sandbox image failed")
+        self.log_tail = log_tail
+
+
+@dataclass(frozen=True)
+class Limits:
+    cpus: float = 2.0
+    memory: str = "2g"
+    pids: int = 512
+    tmp_size: str = "512m"
+
+
+def _docker(*args: str, timeout: float = 600, check: bool = True, input: str | None = None) -> subprocess.CompletedProcess:
+    # Bytes in, bytes out: in text mode Windows would turn every "\n" sent to
+    # stdin into "\r\n", which corrupts patches on their way into the container.
+    raw = subprocess.run(
+        ["docker", *args],
+        capture_output=True,
+        timeout=timeout,
+        input=input.encode("utf-8") if input is not None else None,
+    )
+    done = subprocess.CompletedProcess(
+        raw.args,
+        raw.returncode,
+        raw.stdout.decode("utf-8", errors="replace"),
+        raw.stderr.decode("utf-8", errors="replace"),
+    )
+    if check and done.returncode != 0:
+        raise SandboxError(f"docker {args[0]} failed: {done.stderr.strip()[-2000:]}")
+    return done
+
+
+def docker_available() -> bool:
+    try:
+        return _docker("info", "--format", "{{.ServerVersion}}", timeout=20, check=False).returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
+def _snapshot(repo: Path, target: Path) -> str:
+    """Copy the files git tracks at HEAD (no history, no untracked files). Returns the HEAD commit."""
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    # autocrlf off: the snapshot gets the committed bytes (LF), not this machine's checkout form.
+    archive = subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "archive", "--format=tar", "HEAD"], cwd=repo, capture_output=True, check=True
+    ).stdout
+    target.mkdir(parents=True)
+    subprocess.run(["tar", "-x", "-C", str(target)], input=archive, check=True)
+    return head
+
+
+def _mcp_sources(target: Path) -> None:
+    target.mkdir(parents=True)
+    shutil.copyfile(PACKAGE_DIR / "__init__.py", target / "__init__.py")
+    shutil.copytree(PACKAGE_DIR / "mcp_servers", target / "mcp_servers", ignore=shutil.ignore_patterns("__pycache__"))
+
+
+@dataclass
+class DockerSandbox:
+    """Build an image for a repository, then run it with the network off.
+
+    Use as a context manager: the container and its volume are removed on exit.
+    """
+
+    repo: Path
+    name: str = "repo"
+    test_cmd: str = "python -m pytest"
+    install_cmd: str = "pip install --no-cache-dir -e ."
+    base_image: str = "python:3.12-slim-bookworm"
+    limits: Limits = field(default_factory=Limits)
+    image: str | None = None
+    base_commit: str | None = None
+    container: str | None = None
+    volume: str | None = None
+
+    def build(self, timeout: float = 1800) -> str:
+        """Build (or reuse) the image for this repository at HEAD. The network is on here only."""
+        with tempfile.TemporaryDirectory(prefix="itp-build-") as tmp:
+            ctx = Path(tmp)
+            self.base_commit = _snapshot(self.repo, ctx / "repo")
+            _mcp_sources(ctx / "mcp")
+            shutil.copyfile(DOCKERFILE, ctx / "Dockerfile")
+            # Keyed on the content (tree hash), so identical code reuses one image.
+            tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"], cwd=self.repo, capture_output=True, text=True, check=True
+            ).stdout.strip()
+            servers = "".join(p.read_text(encoding="utf-8") for p in sorted((ctx / "mcp").rglob("*.py")))
+            key = hashlib.sha256(
+                "|".join([tree, self.install_cmd, self.base_image, DOCKERFILE.read_text(encoding="utf-8"), servers]).encode()
+            ).hexdigest()[:12]
+            self.image = f"itp-{_slug(self.name)}:{key}"
+            if _docker("image", "inspect", self.image, check=False).returncode == 0:
+                return self.image
+            done = _docker(
+                "build",
+                "--tag",
+                self.image,
+                "--build-arg",
+                f"BASE_IMAGE={self.base_image}",
+                "--build-arg",
+                f"INSTALL_CMD={self.install_cmd}",
+                str(ctx),
+                timeout=timeout,
+                check=False,
+            )
+            if done.returncode != 0:
+                raise DependencyInstallError((done.stdout + done.stderr)[-4000:])
+        return self.image
+
+    def start(self) -> str:
+        """Start a container from the image: no network, no privileges, hard limits."""
+        if self.image is None:
+            self.build()
+        run_id = uuid.uuid4().hex[:10]
+        self.volume = f"itp-ws-{run_id}"
+        self.container = f"itp-run-{run_id}"
+        _docker(
+            "run",
+            "--detach",
+            "--name",
+            self.container,
+            "--network",
+            "none",
+            "--user",
+            "1000:1000",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--tmpfs",
+            f"/tmp:rw,nosuid,nodev,size={self.limits.tmp_size}",
+            "--mount",
+            f"type=volume,source={self.volume},target={WORKDIR}",
+            "--pids-limit",
+            str(self.limits.pids),
+            "--memory",
+            self.limits.memory,
+            "--memory-swap",
+            self.limits.memory,
+            "--cpus",
+            str(self.limits.cpus),
+            "--env",
+            "HOME=/tmp",
+            self.image,
+        )
+        return self.container
+
+    def exec(self, command: str, timeout: float = 120) -> subprocess.CompletedProcess:
+        """Run a command in the container as the agent user (used by the runner, not the model)."""
+        return _docker("exec", "-w", WORKDIR, self.container, "bash", "-lc", command, timeout=timeout, check=False)
+
+    def launcher(self) -> DockerLauncher:
+        if self.container is None:
+            raise SandboxError("start the sandbox first")
+        return DockerLauncher(container=self.container, test_cmd=self.test_cmd)
+
+    def export_patch(self) -> str:
+        """The change the agent made, as a patch. Only this ever leaves the sandbox."""
+        self.exec("git ls-files --others --exclude-standard -z | xargs -0 -r git add --intent-to-add --")
+        done = self.exec("git -c core.quotepath=off diff --binary --no-color --no-ext-diff HEAD")
+        if done.returncode != 0:
+            raise SandboxError(f"could not export the patch: {done.stderr.strip()}")
+        return done.stdout
+
+    def apply_patch(self, patch: str) -> subprocess.CompletedProcess:
+        """Apply a patch in this container (runner use: verification in a fresh container)."""
+        if not patch.strip():
+            return subprocess.CompletedProcess([], 0, "", "")
+        return _docker(
+            "exec", "-i", "-w", WORKDIR, self.container, "git", "apply", "--whitespace=nowarn", "-",
+            input=patch, check=False,
+        )
+
+    def run_tests(self, selection: list[str] | None = None, timeout: float = 1200) -> TestRunResult:
+        """Run the suite, or a selection, through the tests server's one-shot mode."""
+        args = [
+            "exec", "-w", WORKDIR, "--env", f"PYTHONPATH={MCP_LIB}", self.container, MCP_PYTHON,
+            "-m", "issue_to_pr.mcp_servers.testrunner", "--root", WORKDIR, "--test-cmd", self.test_cmd,
+            "--once", "--timeout", str(timeout),
+        ]
+        for item in selection or []:
+            args += ["--select", item]
+        done = _docker(*args, timeout=timeout + 60, check=False)
+        if done.returncode != 0 or not done.stdout.strip():
+            raise SandboxError(f"test run failed to report: {done.stderr.strip()[-2000:]}")
+        return TestRunResult.model_validate_json(done.stdout.strip().splitlines()[-1])
+
+    def fresh(self) -> DockerSandbox:
+        """Another, untouched container from the same clean image."""
+        return DockerSandbox(
+            repo=self.repo, name=self.name, test_cmd=self.test_cmd, install_cmd=self.install_cmd,
+            base_image=self.base_image, limits=self.limits, image=self.image, base_commit=self.base_commit,
+        )
+
+    def inspect(self) -> dict:
+        return json.loads(_docker("inspect", self.container).stdout)[0]
+
+    def stop(self) -> None:
+        if self.container:
+            _docker("rm", "--force", self.container, check=False)
+            self.container = None
+        if self.volume:
+            _docker("volume", "rm", "--force", self.volume, check=False)
+            self.volume = None
+
+    def __enter__(self) -> DockerSandbox:
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+
+@dataclass(frozen=True)
+class DockerLauncher:
+    """Starts each MCP server inside the sandbox with `docker exec -i`, speaking MCP over stdio."""
+
+    container: str
+    test_cmd: str = "python -m pytest"
+
+    def params(self, server: str) -> StdioServerParameters:
+        args = [
+            "exec",
+            "-i",
+            "-w",
+            WORKDIR,
+            "--env",
+            f"PYTHONPATH={MCP_LIB}",
+            self.container,
+            MCP_PYTHON,
+            "-m",
+            f"issue_to_pr.mcp_servers.{server}",
+            "--root",
+            WORKDIR,
+        ]
+        if server == "testrunner":
+            args += ["--test-cmd", self.test_cmd]
+        return StdioServerParameters(command="docker", args=args)
+
+
+def _slug(text: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in text.lower()).strip("-")[:40] or "repo"

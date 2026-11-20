@@ -1,0 +1,44 @@
+# Results
+
+Only measured numbers go in this file. Anything not yet measured says so, with the reason.
+
+## Where things stand (2026-11-20)
+
+The build is complete and tested, but **none of the agent's own numbers has been measured yet**. Every one of them needs a real model, and no API key has been provided yet. Nothing below is an estimate.
+
+| Number (from DESIGN.md "How it is measured") | Value | Why it is not measured yet |
+|---|---|---|
+| Resolve rate on 50 fresh SWE-rebench tasks, with a 95% interval | not measured | needs an API key, and about 5–15 GB of free disk per task image while it runs (deleted after each task with `--prune`) |
+| Resolve rate of the mini-SWE-agent control on the same tasks | not measured | needs an API key |
+| Resolve rate with the reproduce gate switched off (ablation) | not measured | needs an API key |
+| Cost per resolved issue | not measured | needs an API key |
+| Median time per run | not measured | needs an API key |
+| Attempts used | not measured | needs an API key |
+| Why the failures failed | not measured | needs an API key |
+| Runner-verified fixes that failed the hidden tests | not measured | needs an API key |
+| End-to-end GitHub path on a real test repository | not measured | needs approval to create a private test repository and a GitHub App |
+| Pull requests opened with a failing suite | 0 by construction; not yet a measured rate | the worker can only open a pull request for a run the outside verifier passed, and tests prove a failing run opens none; the rate over real runs comes with the benchmark |
+
+One data note for the benchmark: on 2026-11-20 the newest split of `nebius/SWE-rebench-leaderboard` on Hugging Face was `2026_03` (110 tasks, all with prebuilt images). Claude Opus 5.5's training data runs to June 2026, so those tasks are older than the model. If no newer tasks are published by the time the benchmark runs, this file will say which split was used and that the tasks predate the model.
+
+## What has been measured
+
+These are properties of the build, measured on the machine below. They are not agent results.
+
+| What | Result |
+|---|---|
+| Test suite | 65 of 65 passed in 197.8 s, including the 14 Docker tests (`uv run pytest`, 2026-11-20) |
+| First build of a sandbox image (demo repository, empty Docker cache) | 453 s, most of it downloading a standalone Python and packages over a slow connection; later builds reuse the cached layers |
+| Hostile-issue test | every probe failed inside the sandbox: DNS lookup, outbound TCP to 1.1.1.1:443, the Docker host, a write to `/usr/local/lib`, `sudo`, reading git history (1 commit visible), and host secrets in the environment (none present) |
+
+## Machine
+
+- CPU: 13th Gen Intel Core i5-13450HX, 10 cores, 16 threads
+- Memory: 16 GB (Docker Desktop's WSL 2 VM: 8 GB)
+- GPU: NVIDIA GeForce RTX 3050 6 GB Laptop GPU (not used by this project)
+- OS: Windows 11 Home; Docker Desktop with Docker Engine 29.1.3 on WSL 2
+- Python 3.12.6; MCP Python SDK 2.3.0
+
+## Model
+
+None yet. The default for the measured runs is `anthropic:claude-opus-5-5` at effort `high`; the run records name the provider, model and effort for every number.

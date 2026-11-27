@@ -18,14 +18,14 @@
   <tbody>
   {% for row in runs %}{% set r = row.run %}
     <tr>
-      <td data-label="Run"><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a></td>
-      <td data-label="Issue">{% if r.issue_number %}#{{ r.issue_number }} {% endif %}{{ r.issue_title }}</td>
-      <td data-label="Repository" class="mono">{{ r.repository }}</td>
-      <td data-label="Model" class="mono">{{ row.model }}</td>
-      <td data-label="Status" class="status-{{ r.status }}">{{ status_label(r.status) }}</td>
-      <td data-label="Verdict" class="verdict-{{ row.verdict_state }}">{{ row.verdict }}</td>
-      <td data-label="Duration" class="num">{{ row.duration }}</td>
-      <td data-label="Cost" class="num">{{ row.cost }}</td>
+      <td data-label="Run" class="nw"><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a></td>
+      <td data-label="Issue" class="wrap">{% if r.issue_number %}#{{ r.issue_number }} {% endif %}{{ r.issue_title }}</td>
+      <td data-label="Repository" class="mono nw">{{ r.repository }}</td>
+      <td data-label="Model" class="mono nw">{{ row.model }}</td>
+      <td data-label="Status" class="nw status-{{ r.status }}">{{ status_label(r.status) }}</td>
+      <td data-label="Verdict" class="nw verdict-{{ row.verdict_state }}"{% if row.verdict_detail %} title="{{ row.verdict_detail }}"{% endif %}>{{ row.verdict }}</td>
+      <td data-label="Duration" class="num nw">{{ row.duration }}</td>
+      <td data-label="Cost" class="num nw">{{ row.cost }}</td>
     </tr>
   {% endfor %}
   </tbody>

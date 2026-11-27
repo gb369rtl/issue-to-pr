@@ -284,7 +284,8 @@ def test_a_failed_run_shows_the_comment_it_would_post(app_client):
     assert "could not produce a verified fix" in page and "label has been removed" not in page
     assert "&lt;b&gt;plan&lt;/b&gt;" in page
     assert client.get(f"/runs/{run_id}/change.patch").status_code == 404
-    assert "✕ The reproducing test x already passes" in client.get("/").text
+    register = client.get("/").text
+    assert "✕ test already passes" in register and 'title="The reproducing test x already passes on the unfixed code."' in register
 
 
 def test_health_names_providers_never_keys(app_client):

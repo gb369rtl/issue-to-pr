@@ -207,13 +207,14 @@ section { margin-bottom: 36px; }
 .verdict-pass { color: var(--pass); }
 .verdict-fail { color: var(--fail); }
 .verdict-none { color: var(--ink-2); }
-table.register td { overflow-wrap: anywhere; }
+table.register .nw { white-space: nowrap; }
+table.register .wrap { overflow-wrap: break-word; min-width: 16ch; }
 @media (max-width: 860px) {
   table.register thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   table.register, table.register tbody, table.register tr, table.register td { display: block; }
   table.register tr { border-top: 1px solid var(--ink); padding: 8px 0 10px; }
   table.register tr:last-child { border-bottom: 1px solid var(--ink); }
-  table.register td { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; border: 0; padding: 2px 0; text-align: left; }
+  table.register td { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; border: 0; padding: 2px 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
   table.register td::before { content: attr(data-label); font: 400 12px/24px var(--text); color: var(--ink-2); }
 }
 

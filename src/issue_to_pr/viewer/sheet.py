@@ -557,7 +557,7 @@ SHORT_PROBLEMS = [
     ("still fails after the fix", "test still fails"),
     ("breaks other tests", "new test failures"),
     ("The repository's check", "a repository check fails"),
-    ("Changed code does not import", "unknown name or import error"),
+    ("Changed code must import", "unknown name or import error"),
     ("does not pass", "test does not pass"),
 ]
 

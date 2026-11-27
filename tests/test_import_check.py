@@ -180,7 +180,8 @@ def test_a_call_to_an_api_that_does_not_exist_fails_the_verdict_even_where_no_te
     outcome = solve(tmp_path, UNTESTED_HELPER)
     assert outcome.result.status == "failed" and not outcome.ready_for_pr
     # 40 lines, plus "import json", then a blank line, the def, its docstring and the return on line 45.
-    assert "durations/__init__.py:45: json.dumpz does not exist" in outcome.result.reason
+    assert outcome.result.reason.startswith("durations/__init__.py:45: json.dumpz does not exist")
+    assert outcome.result.reason.endswith("must not use a name or a module attribute that does not exist, even where no test reaches it.")
     assert outcome.checks[-1]["stage"] == "imports"
 
 
@@ -211,4 +212,4 @@ def test_the_certificate_the_register_and_the_pull_request_report_the_import_che
     assert "every changed source file compiles and imports" in body
     page = TestClient(create_viewer(tmp_path / "runs.sqlite3")).get(f"/runs/{outcome.result.run_id}").text
     assert "✓ 1 file compiles and imports, no unknown names" in page
-    assert short_problem("Changed code does not import, or uses a name ...") == "unknown name or import error"
+    assert short_problem("pkg/x.py:3: name 'y' is not defined\nChanged code must import, and ...") == "unknown name or import error"

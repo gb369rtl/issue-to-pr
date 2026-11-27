@@ -264,6 +264,7 @@ input:disabled { color: var(--ink-2); background: var(--panel); border-style: da
 /* The run page: the verdict as a stamp on the sheet, then the evidence. */
 .verdict { border: 1px solid var(--ink); padding: 12px 16px; margin-bottom: 16px; display: grid; gap: 4px; max-width: 100ch; }
 .verdict p { margin: 0; }
+.verdict-text { white-space: pre-line; overflow-wrap: anywhere; }  /* a check's output keeps its lines */
 .verdict-title { font-weight: 600; font-size: 16px; line-height: 24px; }
 .verdict.pass { border-color: var(--pass); }
 .verdict.pass .verdict-title { color: var(--pass); }

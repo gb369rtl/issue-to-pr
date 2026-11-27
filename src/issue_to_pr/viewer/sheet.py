@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..agent.runner import Budget
+from ..review import describe as describe_review
 from ..rules import is_test_file, parse_patch
 
 STAGES = [
@@ -170,11 +171,15 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
         exc = failed[0]["exception"] if failed else None
         views["reproduce"].evidence = [repro.rsplit("::", 1)[-1]] + ([f"failed with {exc}"] if exc else [])
     views["patch"].evidence = [f"{_short_path(f['path'])} +{f['added']} −{f['removed']}" for f in result.get("files", [])]
+    review = list(details.get("review") or []) if last is not None and last["passed"] else []
     if last is not None:
         views["suite"].state = "done" if last["passed"] else "failed"
         views["suite"].evidence = (
             [f"{details.get('suite_passed', '?')} passed, no new failures"] if last["passed"] else [last["problem"][:120]]
         )
+        if review:
+            n = len(review)
+            views["suite"].evidence.append(f"△ {n} existing test{'s' if n != 1 else ''} changed")
     status = run["status"]
     views["pr"].state = {"resolved": "done", "stopped": "idle"}.get(status, "idle" if status in LIVE else "failed")
     if status not in LIVE:
@@ -182,7 +187,7 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
     if run.get("pr_url"):
         views["pr"].evidence = ["opened as a draft", "#" + run["pr_url"].rstrip("/").rsplit("/", 1)[-1]]
     elif status == "resolved":
-        views["pr"].evidence = ["ready for a pull request"]
+        views["pr"].evidence = ["ready for a pull request"] + (["△ needs review first"] if review else [])
     elif status in LIVE:
         views["pr"].evidence = []
     else:
@@ -200,6 +205,7 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
         "revisions": _revisions(steps, started),
         "limits": _limits(run, result, shown),
         "certificate": _certificate(details) if details.get("reproducing_test") or details.get("before") else None,
+        "review": [_review_row(item) for item in review],
         "diff": parse_diff(result.get("diff", "")),
         "sandbox": sandbox,
         "issue_text": setup["issue"]["result"] if "issue" in setup else None,
@@ -277,6 +283,11 @@ def verdict_line(run: dict[str, Any], last: dict[str, Any] | None, details: dict
     if status in LIVE:
         return {"state": "live", "title": "Running" if status == "running" else "Queued", "text": ""}
     if status == "resolved":
+        if (details.get("reproducing_test") or details.get("before")) and details.get("review"):
+            return {"state": "review", "title": "Needs review",
+                    "text": f"The runner replayed the patch in {where}: the new test failed before the change and "
+                            f"passes after it, and the suite has no new failures. {describe_review(details['review'])} "
+                            "A person must check those changes before this is merged."}
         if details.get("reproducing_test") or details.get("before"):
             return {"state": "pass", "title": "Verified",
                     "text": f"The runner replayed the patch in {where}: the new test failed before the change and "
@@ -399,6 +410,28 @@ def _limits(run: dict[str, Any], result: dict[str, Any], config: dict[str, Any])
     ]
 
 
+def _review_row(item: dict[str, Any]) -> dict[str, Any]:
+    """One changed test for the sheet: its name, what happened to its original version, and its changed lines."""
+    lines = []
+    for text in item.get("lines") or []:
+        kind = {"-": "remove", "+": "add"}.get(text[:1], "context")
+        lines.append({"kind": kind, "sign": "−" if kind == "remove" else ("+" if kind == "add" else ""),
+                      "text": text[1:] if kind != "context" else text})
+    if item.get("kind") == "file":
+        original = "does not collect"
+    else:
+        original = "fails" if item.get("original_fails") else "passes"
+    return {
+        "test": item.get("test", ""),
+        "kind": item.get("kind", "test"),
+        "edited": bool(item.get("edited")),
+        "original": original,
+        "failure": item.get("failure") or "",
+        "cases": len(item.get("failing_cases") or []),
+        "lines": lines,
+    }
+
+
 def _certificate(details: dict[str, Any]) -> dict[str, Any]:
     before = (details.get("before") or {}).get("failed") or []
     return {
@@ -473,7 +506,7 @@ class RegisterRow:
     model: str
     stand_in: bool
     verdict: str
-    verdict_state: str  # pass | fail | none
+    verdict_state: str  # pass | review | fail | none
     duration: str
     cost: str
     verdict_detail: str = ""
@@ -530,7 +563,10 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
         elif v is not None and v.get("passed"):
             details = v.get("details") or {}
             independent = bool(details.get("reproducing_test") or details.get("before"))
-            verdict, state = ("✓ verified", "pass") if independent else ("inside check only", "none")
+            if independent and details.get("review"):
+                verdict, state = "△ needs review", "review"
+            else:
+                verdict, state = ("✓ verified", "pass") if independent else ("inside check only", "none")
         elif v is not None:
             problem = (v.get("problem") or "rejected").strip()
             verdict, state = "✕ " + short_problem(problem), "fail"
@@ -544,6 +580,10 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
             duration += " so far"
         cost = run.get("cost_usd")
         stand_in = run.get("provider") == "scripted"
+        if state == "review":
+            detail = describe_review((v.get("details") or {}).get("review") or [])
+        else:
+            detail = (v.get("problem") or "") if v is not None and not v.get("passed") else ""
         rows.append(
             RegisterRow(
                 run=run,
@@ -553,7 +593,7 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
                 verdict_state=state,
                 duration=duration,
                 cost="—" if status in LIVE and not cost else (f"${cost:.2f}" if cost is not None else "not known"),
-                verdict_detail=(v.get("problem") or "") if v is not None and not v.get("passed") else "",
+                verdict_detail=detail,
             )
         )
     return rows

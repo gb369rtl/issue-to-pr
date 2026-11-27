@@ -1,5 +1,6 @@
 /* Blueline: a run is an engineering change, drawn as a diazo blueline print.
-   One Prussian ink on blue-white stock. Red and green appear only for test state. */
+   One Prussian ink on blue-white stock. Red and green appear only for test state,
+   and the burnt amber of the focus ring, darkened, marks a change held for review. */
 
 /* Fonts are served from here (SIL Open Font License, see fonts/OFL-*.txt): no call to a font CDN. */
 @font-face {
@@ -33,6 +34,8 @@
   --pass-bg: #E2F0E6;
   --pass-on-bg: #1A5E33;
   --focus: #B45309;
+  --hold: #8A4A0B;
+  --hold-bg: #FBEFE0;
   --mono: "Martian Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --text: "Red Hat Text", system-ui, sans-serif;
   --zone: 160px;
@@ -206,6 +209,7 @@ section { margin-bottom: 36px; }
 /* The register. */
 .verdict-pass { color: var(--pass); }
 .verdict-fail { color: var(--fail); }
+.verdict-review { color: var(--hold); font-weight: 500; }
 .verdict-none { color: var(--ink-2); }
 table.register .nw { white-space: nowrap; }
 table.register .wrap { overflow-wrap: break-word; min-width: 16ch; }
@@ -267,6 +271,10 @@ input:disabled { color: var(--ink-2); background: var(--panel); border-style: da
 .verdict.fail { border-color: var(--fail); }
 .verdict.fail .verdict-title { color: var(--fail); }
 .verdict.fail .verdict-title::before { content: "✕ "; }
+/* Held for review: verified, but it changes existing tests. A 2px rule and a revision delta, as on a drawing. */
+.verdict.review { border: 2px solid var(--hold); padding: 11px 15px; }
+.verdict.review .verdict-title { color: var(--hold); }
+.verdict.review .verdict-title::before { content: "△ "; }
 .verdict.live .verdict-title #phase { font-weight: 400; }
 .verdict .stop { margin-top: 8px; }
 .verdict .hint { margin-top: 4px; }
@@ -276,6 +284,15 @@ pre.log-tail, pre.issue-text, pre.md-source {
   font: 400 12px/18px var(--mono); font-variation-settings: "wdth" 87.5; color: var(--ink);
   border: 1px solid var(--rule); padding: 10px 12px; margin: 8px 0 0; overflow: auto; max-height: 420px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* Existing tests the patch changed. */
+.review > h2 { color: var(--hold); }
+.review-table { max-width: 100ch; }
+.review-table td { vertical-align: top; }
+.review-table td.mono { overflow-wrap: anywhere; }
+.review-table .failure { display: block; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--fail-on-bg); overflow-wrap: anywhere; }
+.review-table .review-lines td { padding-top: 0; }
+.review-table .review-lines .diff { margin: 0 0 4px; }
+.hint-inline { font: 400 12px/16px var(--text); color: var(--ink-2); }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .section-head a { font-size: 14px; }
 tr.placeholder td { color: var(--ink-2); }

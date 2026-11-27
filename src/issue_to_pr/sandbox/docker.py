@@ -262,6 +262,19 @@ class DockerSandbox:
             input=patch, check=False,
         )
 
+    def read_text(self, path: str) -> str | None:
+        """A file in the workspace as text, or None if it is not there (runner use)."""
+        done = _docker("exec", "-w", self.workdir, self.container, "cat", "--", path, check=False)
+        return done.stdout if done.returncode == 0 else None
+
+    def restore(self, paths: list[str]) -> None:
+        """Put files back as they are in the base commit (runner use: the original tests against the patched code)."""
+        if not paths:
+            return
+        done = _docker("exec", "-w", self.workdir, self.container, "git", "checkout", "HEAD", "--", *paths, check=False)
+        if done.returncode != 0:
+            raise SandboxError(f"could not restore {', '.join(paths)}: {done.stderr.strip()[-500:]}")
+
     def run_tests(self, selection: list[str] | None = None, timeout: float = 1200) -> TestRunResult:
         """Run the suite, or a selection, through the tests server's one-shot mode."""
         args = [

@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..orchestrate import Outcome
+from ..review import describe
 
 MODEL_TEXT_LIMIT = 1500
 
@@ -31,6 +32,44 @@ def _cost(outcome: Outcome) -> str:
 
 def _files(outcome: Outcome) -> str:
     return ", ".join(f"`{f['path']}` (+{f['added']} −{f['removed']})" for f in outcome.result.files) or "none"
+
+
+def diff_block(lines: list[str]) -> str:
+    """Changed lines as a diff code block that the text cannot close early."""
+    text = "\n".join(lines).replace("```", "'''")
+    return f"```diff\n{text}\n```"
+
+
+def _name(item: dict[str, Any]) -> str:
+    return str(item.get("test") or "").replace("`", "'")[:200]
+
+
+def _review_warning(review: list[dict[str, Any]]) -> list[str]:
+    """The alert at the top of a pull request whose patch changes existing tests."""
+    lines = [
+        "> [!WARNING]",
+        "> **Needs review: this change edits existing tests.** A fix sometimes has to, but a rewritten "
+        "expectation is also how a wrong fix gets a green suite. Check each one below before merging.",
+    ]
+    for item in review:
+        what = "edited" if item.get("edited") else "not edited"
+        if item.get("original_fails"):
+            what += "; its original version fails against the patched code"
+        lines.append(f"> - `{_name(item)}`: {what}")
+    return lines + [""]
+
+
+def _review_detail(review: list[dict[str, Any]]) -> list[str]:
+    """Each changed test with its changed lines and, if it has one, the original version's failure."""
+    out = ["**Existing tests changed**", "", describe(review), ""]
+    for item in review:
+        out += [f"`{_name(item)}`", ""]
+        if item.get("lines"):
+            out += [diff_block(item["lines"]), ""]
+        if item.get("original_fails"):
+            out += ["Its original version, run against the patched code:", "",
+                    quoted(item.get("failure") or "failed", limit=600), ""]
+    return out
 
 
 def pr_title(number: int, issue_title: str) -> str:
@@ -63,11 +102,13 @@ def pr_body(
     files = ["| File | Added | Removed |", "|---|---:|---:|"] + [
         f"| `{f['path']}` | {f['added']} | {f['removed']} |" for f in outcome.result.files
     ]
+    review = list(check.get("review") or [])
     return "\n".join(
         [
             "> [!NOTE]",
             "> Opened as a draft by issue-to-pr. A person reviews and merges.",
             "",
+            *(_review_warning(review) if review else []),
             *([f"Fixes #{number}.", ""] if number else []),
             f"**Reason for change:** {issue_title[:200]}",
             "",
@@ -80,6 +121,7 @@ def pr_body(
             "",
             *files,
             "",
+            *(_review_detail(review) if review else []),
             f"**Verified by:** {verified_in} built from base commit `{outcome.base_commit[:12]}`. "
             f"The reproducing test passes after the change; {suite}.",
             "",

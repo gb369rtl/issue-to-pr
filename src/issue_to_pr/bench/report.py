@@ -53,6 +53,9 @@ def summarize(records: list[TaskRecord], grade: GradeReport, baseline: GradeRepo
     localized = sum(r.localized for r in records)
     verified = [r for r in records if r.verified]
     verified_wrong = sum(1 for r in verified if r.instance_id not in grade.resolved)
+    # Does holding test-changing patches for review catch wrong fixes? Compare the hidden-test failure rate of the two groups.
+    held = [r for r in verified if r.needs_review]
+    held_wrong = sum(1 for r in held if r.instance_id not in grade.resolved)
 
     rows: dict[str, Any] = {
         "tasks": n,
@@ -61,6 +64,9 @@ def summarize(records: list[TaskRecord], grade: GradeReport, baseline: GradeRepo
         "resolve_rate_ci95": [low, high],
         "verified_by_runner": len(verified),
         "verified_but_wrong": verified_wrong,
+        "verified_held_for_review": len(held),
+        "held_for_review_but_wrong": held_wrong,
+        "not_held_but_wrong": verified_wrong - held_wrong,
         "cost_total_usd": total_cost,
         "cost_per_attempted_usd": total_cost / n if total_cost is not None and n else None,
         "cost_per_resolved_usd": total_cost / len(resolved) if total_cost is not None and resolved else None,
@@ -77,6 +83,7 @@ def summarize(records: list[TaskRecord], grade: GradeReport, baseline: GradeRepo
         f"| Tasks | {n} |",
         f"| Resolved (hidden tests) | {len(resolved)} = {percent(rows['resolve_rate'])} (95% CI {percent(low)}–{percent(high)}) |",
         f"| Verified by the runner | {len(verified)}, of which {verified_wrong} failed the hidden tests |",
+        f"| Verified but held for review (existing tests changed) | {len(held)}, of which {held_wrong} failed the hidden tests |",
         f"| Cost per resolved issue | {'$%.2f' % rows['cost_per_resolved_usd'] if rows['cost_per_resolved_usd'] is not None else 'not known'} |",
         f"| Cost per attempted issue | {'$%.2f' % rows['cost_per_attempted_usd'] if rows['cost_per_attempted_usd'] is not None else 'not known'} |",
         f"| Median time per run | {'%.1f min' % rows['median_minutes'] if rows['median_minutes'] is not None else 'n/a'} |",

@@ -16,6 +16,7 @@ Work in this order.
 
 Rules the runner enforces. A change that breaks one is not pushed.
 - Do not delete, skip or weaken an existing test. New tests are welcome.
+- Change an existing test only when the issue shows its expectation is wrong, and then name the test and say why in your plan. The runner shows every change to an existing test to a person, and runs the test's original version against your fix.
 - Do not change CI files, lock files, anything under .github, or test configuration such as conftest.py.
 - Keep the change under about 300 changed lines.
 - Do not add a dependency.

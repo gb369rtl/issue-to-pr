@@ -51,6 +51,9 @@ class TaskRecord:
     failure_stage: str = ""
     error: str = ""
     finished_at: float = field(default_factory=time.time)
+    # Verified, but the patch changes existing tests: the pull request would open held for a person's review.
+    needs_review: bool = False
+    tests_changed: list[str] = field(default_factory=list)
 
     @property
     def localized(self) -> bool:
@@ -160,6 +163,8 @@ def run_task(
         gate=gate,
         run_id=r.run_id,
         failure_stage="" if outcome.ready_for_pr else stage,
+        needs_review=bool(outcome.review),
+        tests_changed=[item["test"] for item in outcome.review],
     )
     return record, outcome.patch
 

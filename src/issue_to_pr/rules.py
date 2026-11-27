@@ -27,7 +27,11 @@ DEPENDENCY_PATTERNS = ("requirements*.txt", "*/requirements*.txt", "setup.py", "
 # Sections of shared config files that only matter to the test run.
 TEST_CONFIG_SECTIONS = re.compile(r"^\s*\[(tool:pytest|pytest|tool\.pytest[^\]]*|coverage:[^\]]*|tool\.coverage[^\]]*)\]")
 DEPENDENCY_KEYS = re.compile(r"(install_requires|dependencies|requires\s*=|extras_require|optional-dependencies)", re.I)
-SKIP_MARKERS = re.compile(r"(@pytest\.mark\.(skip|skipif|xfail)|pytest\.(skip|xfail)\(|@unittest\.(skip|expectedFailure)|\bself\.skipTest\()")
+# Decorators, a module-level `pytestmark = pytest.mark.skip`, calls that skip at run time, and unittest's forms.
+SKIP_MARKERS = re.compile(
+    r"(\bpytest\.mark\.(skip|skipif|xfail)\b|\bpytest\.(skip|xfail|importorskip)\(|"
+    r"@unittest\.(skip|skipIf|skipUnless|expectedFailure)\b|\bself\.skipTest\(|\bSkipTest\b)"
+)
 TEST_DEF = re.compile(r"^\s*(async\s+)?def\s+(test\w*)\s*\(")
 ASSERTION = re.compile(r"^\s*(assert\b|self\.assert\w+\(|pytest\.raises\(|with pytest\.raises)")
 

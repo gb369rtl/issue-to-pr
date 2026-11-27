@@ -69,3 +69,9 @@ def test_split_patch_separates_tests_from_source():
 def test_is_test_file():
     assert is_test_file("tests/test_a.py") and is_test_file("pkg/a_test.py") and is_test_file("tests/helpers.py")
     assert not is_test_file("pkg/mod.py") and not is_test_file("tests/conftest.py")
+
+
+def test_every_way_of_skipping_an_existing_test_is_refused():
+    for line in ('pytestmark = pytest.mark.skip(reason="later")', 'pytestmark = [pytest.mark.xfail]',
+                 'pytest.importorskip("numpy")', '    raise unittest.SkipTest("x")', '@unittest.skipUnless(False, "x")'):
+        assert rules(patch("tests/test_mod.py", added=[line])) == {"tests-skipped"}, line

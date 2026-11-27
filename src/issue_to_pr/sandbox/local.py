@@ -104,6 +104,21 @@ class LocalSandbox:
         assert self.workdir is not None
         return _git(self.workdir, "apply", "--whitespace=nowarn", "-", input=patch.encode("utf-8"), check=False)
 
+    def read_text(self, path: str) -> str | None:
+        """A file in the working copy as text, or None if it is not there or lies outside the copy."""
+        assert self.workdir is not None
+        root = self.workdir.resolve()
+        target = (root / path).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            return None
+        return target.read_text(encoding="utf-8", errors="replace")
+
+    def restore(self, paths: list[str]) -> None:
+        """Put files back as they are in the base commit."""
+        assert self.workdir is not None
+        if paths:
+            _git(self.workdir, "checkout", "HEAD", "--", *paths)
+
     def run_tests(self, selection: list[str] | None = None, timeout: float = 1200) -> TestRunResult:
         """Run the suite, or a selection, through the tests server's one-shot mode, without the server's secrets."""
         assert self.workdir is not None

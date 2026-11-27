@@ -99,6 +99,12 @@ def pr_body(
         suite += f" ({len(already)} already failing before this change, left out of the verdict)"
     if check.get("flaky"):
         suite += f"; flaky on re-run: {', '.join(f'`{t}`' for t in check['flaky'])}"
+    passed_checks = [c["name"] for c in check.get("checks") or [] if c.get("after") == "passed"]
+    left_out = [c["name"] for c in check.get("checks") or [] if c.get("before") == "failed"]
+    if passed_checks:
+        suite += f"; the repository's own checks pass: {', '.join(f'`{n}`' for n in passed_checks)}"
+    if left_out:
+        suite += f" ({', '.join(f'`{n}`' for n in left_out)} already failed before this change, so not run)"
     files = ["| File | Added | Removed |", "|---|---:|---:|"] + [
         f"| `{f['path']}` | {f['added']} | {f['removed']} |" for f in outcome.result.files
     ]

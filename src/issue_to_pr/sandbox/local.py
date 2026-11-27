@@ -104,6 +104,17 @@ class LocalSandbox:
         assert self.workdir is not None
         return _git(self.workdir, "apply", "--whitespace=nowarn", "-", input=patch.encode("utf-8"), check=False)
 
+    def run_command(self, command: str, timeout: float = 600) -> tuple[int, str, bool]:
+        """Run a shell command in the working copy, without the server's secrets (the repository's checks)."""
+        assert self.workdir is not None
+        try:
+            done = subprocess.run(command, shell=True, cwd=self.workdir, capture_output=True, text=True,
+                                  timeout=timeout, env=get_default_environment())
+        except subprocess.TimeoutExpired as exc:
+            out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            return -1, out, True
+        return done.returncode, done.stdout + done.stderr, False
+
     def read_text(self, path: str) -> str | None:
         """A file in the working copy as text, or None if it is not there or lies outside the copy."""
         assert self.workdir is not None

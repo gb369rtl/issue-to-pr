@@ -110,6 +110,13 @@
             <td>{% if certificate.new_failures %}<span class="mark-fail">✕ {{ certificate.new_failures | length }} new failure(s)</span>{% else %}<span class="mark-pass">✓ {{ certificate.suite_passed }} passed, none new</span>{% endif %}</td>
           </tr>
           {% endif %}
+          {% for c in certificate.checks %}
+          <tr>
+            <td>Check <span class="mono">{{ c.name }}</span><span class="hint-inline"> · {{ c.command }}</span></td>
+            <td>{% if c.before == "passed" %}<span class="mark-pass">✓ passed</span>{% else %}<span class="mark-fail">✕ failed</span> <span class="hint-inline">already, so left out</span>{% endif %}</td>
+            <td>{% if c.after == "passed" %}<span class="mark-pass">✓ passed</span>{% elif c.after == "failed" %}<span class="mark-fail">✕ failed</span>{% else %}not run{% endif %}</td>
+          </tr>
+          {% endfor %}
           {% if certificate.flaky %}<tr><td>Flaky on re-run</td><td colspan="2" class="mono">{{ certificate.flaky | join(", ") }}</td></tr>{% endif %}
         </tbody>
       </table>

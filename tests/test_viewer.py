@@ -127,3 +127,15 @@ def test_rejections_read_as_a_few_words_in_the_register():
     assert short_problem("The diff breaks the runner's rules: lock file changed") == "breaks a diff rule"
     assert short_problem("The fix breaks other tests: a, b") == "new test failures"
     assert short_problem("Something nobody planned for happened in a way that is long") == "Something nobody planned for happened..."
+
+
+def test_a_trajectory_download_leaves_no_temporary_file(tmp_path, monkeypatch):
+    import tempfile
+
+    store, run_id = seeded_store(tmp_path)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    traj = TestClient(create_viewer(tmp_path / "runs.sqlite3")).get(f"/runs/{run_id}/trajectory.jsonl")
+    assert traj.status_code == 200 and len(traj.text.splitlines()) == 1 + len(store.steps(run_id))
+    assert list(scratch.iterdir()) == []

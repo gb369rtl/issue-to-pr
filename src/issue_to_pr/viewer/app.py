@@ -13,6 +13,7 @@ import asyncio
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -26,6 +27,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import __version__
@@ -222,7 +224,9 @@ def create_viewer(
         load(run_id)
         out = Path(tempfile.mkdtemp(prefix="itp-traj-")) / f"{run_id}.jsonl"
         store.export_trajectory(run_id, out)
-        return FileResponse(out, media_type="application/x-ndjson", filename=out.name)
+        # The file is only needed until it has been sent.
+        return FileResponse(out, media_type="application/x-ndjson", filename=out.name,
+                            background=BackgroundTask(shutil.rmtree, out.parent, ignore_errors=True))
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next) -> Response:

@@ -27,7 +27,7 @@ The project moved to a shared Linux server and gained the web app (New run form,
 
 | What | Result |
 |---|---|
-| Test suite | 100 of 100 passed, including the 15 Docker tests (`uv run pytest`, 2026-11-27, Python 3.15.2); 65 before the web app's tests were added |
+| Test suite | 101 of 101 passed, including the 15 Docker tests (`uv run pytest`, 2026-11-27, Python 3.15.2); 65 before the web app's tests were added |
 | The bundled demo, started from the New run form with the scripted stand-in | verified in both sandboxes: the local one (the verdict replayed in a fresh copy) and Docker (replayed in a fresh container); also from inside the default container (local sandbox) and the compose `docker` profile (Docker sandbox through the host's socket) |
 | Docker image `issue-to-pr:dev` | 483 MB (`docker image inspect`), built from `python:3.15.2-slim-trixie`; reports `healthy`, and `/healthz` answers `{"status":"ok", ..., "stand_in_only":true, "docker":{"available":false,"detail":"no Docker daemon is reachable"}}` in the default container, where that is intended |
 

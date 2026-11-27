@@ -2,9 +2,40 @@
 
 Only measured numbers go in this file. Anything not yet measured says so, with the reason.
 
+## 2026-11-27: the first real issues, with Claude Opus 5.5
+
+Five fresh issues from [SWE-rebench](https://swe-rebench.com/), each from a different repository, run by issue-to-pr with **Claude Opus 5.5 at low effort** in the Docker sandbox, then graded by SWE-rebench's own harness with the hidden tests the agent never saw. On the Linux server below, through a local proxy that priced every call. The patches, the runner's records, the task list and the harness's grade are in [results/bench-2026-11-27/](results/bench-2026-11-27/).
+
+| | |
+|---|---|
+| Tasks | 5, drawn by `bench select --n 8 --created-after 2026-04-01 --per-repo 1 --seed 1` (tasks 2 to 6 of the 8 drawn; task 1 is below) |
+| Verified by issue-to-pr's own runner (its reproducing test fails before and passes after, the suite passes) | **5 of 5** |
+| **Resolved by the hidden tests** | **2 of 5** (40%; 95% interval 12-77%) |
+| Verified by the runner but failing the hidden tests | 3 |
+| Held for review because they changed an existing test | 1 (it passed the hidden tests) |
+| Patches that edited a file the real fix edited | 5 of 5 |
+| Cost | $1.38 in all: $0.28 per attempted issue, $0.69 per resolved one ($0.09 to $0.38 a run) |
+| Median time per run | 8.3 minutes, including building the task's environment |
+
+| Task | Hidden tests | What failed |
+|---|---|---|
+| geopython/pygeoapi #2338 | **resolved** | |
+| graphistry/pygraphistry #1277 | **resolved** | |
+| sigma67/ytmusicapi #909 | not resolved | 24 of the 25 hidden tests passed; one audiobook-playlist case failed |
+| cs-si/eodag #2176 | not resolved | the one hidden test failed; no existing test broke |
+| huggingface/huggingface_hub #4056 | not resolved | both hidden tests failed, and one test of existing behaviour broke |
+
+**What this shows.** The runner's own check (the agent's reproducing test, then the whole suite in a fresh container) passed all five patches; the hidden tests passed two. That gap is the problem this project's research ranked first: a patch that passes its own tests is not necessarily right, and maintainers would merge only about half of grader-passing agent patches ([METR, 2026](https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/)). The runner's verdict is therefore a floor, not a guarantee, which is why every pull request opens as a draft for a person to review. Five tasks give a wide interval; this is a first measurement, not a resolve rate to quote.
+
+**Not comparable with published leaderboards:** low effort instead of the default, a $0.65 cap per task, five tasks, and the tasks are from April and May 2026, before Claude Opus 5.5's training cut-off (June 2026), so contamination is not ruled out.
+
+**Task 1, and the first attempts.** The first task drawn (celestoai/smolvm #172) ran once on Opus 5.5 at its default effort with a $0.45 cap and once on Claude Haiku 5.5 with a $0.30 cap; both ran out of budget before a verified patch ($0.47 and about $0.51). The Haiku run's cap did not hold because the vendored price table had no price for Haiku 5.5's cache tokens, so its cost read as unknown; that is fixed (the same day, in `llm/prices.json`). Real repositories cost far more than the demo: the bundled demo issue was solved for $0.10 in 38 seconds.
+
+**Not measured yet:** the control (mini-SWE-agent on the same tasks with the same model and budget), the run without the reproducing-test gate (`--no-gate`), a sample of 50, and the blinded review of mergeability (`bench review-sample`), which needs people.
+
 ## Where things stand (2026-11-20)
 
-The build is complete and tested, but **none of the agent's own numbers has been measured yet**. Every one of them needs a real model, and no API key has been provided yet. Nothing below is an estimate.
+The build is complete and tested, but **none of the agent's own numbers has been measured yet**. Every one of them needs a real model, and no API key has been provided yet. Nothing below is an estimate. (This was the state on 2026-11-20; the first real-model numbers are in the block above.)
 
 | Number (from DESIGN.md "How it is measured") | Value | Why it is not measured yet |
 |---|---|---|

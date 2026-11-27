@@ -172,6 +172,24 @@ def cmd_bench_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench_review_sample(args: argparse.Namespace) -> int:
+    from .bench.mergeability import make_sample
+    from .bench.tasks import load
+
+    key = make_sample(args.predictions, load(args.tasks), args.n, args.out, seed=args.seed)
+    print(f"{len(key)} item(s) in {args.out / 'items'}; reviewers fill in {args.out / 'sheet.csv'} "
+          f"(verdict: merge, merge-after-changes or reject; minutes spent). Keep {args.out / 'key.json'} from them.")
+    return 0
+
+
+def cmd_bench_review_score(args: argparse.Namespace) -> int:
+    from .bench.mergeability import score
+
+    _, table = score(args.review)
+    print(table)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="issue-to-pr", description="Turn an issue into a tested fix.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -246,6 +264,17 @@ def main(argv: list[str] | None = None) -> int:
     breport.add_argument("--grade", type=Path, required=True, help="the harness summary JSON for this run")
     breport.add_argument("--baseline-grade", type=Path, default=None, help="the harness summary JSON for the baseline")
     breport.set_defaults(func=cmd_bench_report)
+    rsample = bench.add_parser("review-sample", help="draw a blinded sample of patches for people to judge (mergeability)")
+    rsample.add_argument("--predictions", type=Path, action="append", required=True,
+                         help="a predictions JSON Lines file (ours or the control's); repeat for each source")
+    rsample.add_argument("--tasks", type=Path, default=Path("bench/tasks/sample.jsonl"))
+    rsample.add_argument("--n", type=int, default=20, help="patches drawn from each source")
+    rsample.add_argument("--seed", type=int, default=2026)
+    rsample.add_argument("--out", type=Path, default=Path("bench/review"))
+    rsample.set_defaults(func=cmd_bench_review_sample)
+    rscore = bench.add_parser("review-score", help="unblind a filled review sheet and print merge rates")
+    rscore.add_argument("--review", type=Path, default=Path("bench/review"))
+    rscore.set_defaults(func=cmd_bench_review_score)
     args = parser.parse_args(argv)
     return args.func(args)
 

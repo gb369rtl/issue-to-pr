@@ -228,6 +228,19 @@ uv run issue-to-pr bench report --run-dir bench/runs/opus --grade bench/runs/opu
 - The agent sees the task's pytest options but never its test paths, which point at the hidden tests.
 - `--prune` deletes each task's images afterwards; task images are large and a 50-task run will not fit on a small disk otherwise.
 - The control is [mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent) run on the same tasks with the same model and dollar budget, graded the same way. `bench report --baseline-grade` prints the paired 2×2 table and an exact McNemar test.
+- `bench report` also splits the verified patches by whether they were held for review (they changed existing tests) and counts how many of each failed the hidden tests, so the review rule can be judged by what it catches.
+
+Passing the hidden tests is not the same as being mergeable: when maintainers of scikit-learn, Sphinx and pytest reviewed grader-passing agent PRs without knowing who wrote them, they would have merged roughly half ([METR, 2026-03-10](https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/)). So the benchmark also draws a blinded sample for people to judge:
+
+```
+uv run issue-to-pr bench review-sample --predictions bench/runs/opus/predictions.jsonl \
+    --predictions <mini-swe-agent predictions>.jsonl --tasks bench/tasks/sample.jsonl --n 20 --out bench/review
+# reviewers read bench/review/items/R01.md ... and fill in bench/review/sheet.csv:
+#   verdict = merge | merge-after-changes | reject, and the minutes it took
+uv run issue-to-pr bench review-score --review bench/review
+```
+
+Patches from both sources are shuffled and numbered together, and neither the items nor the sheet says where a patch came from; `key.json` does, and is read only by `review-score`, which prints each source's merge-as-is rate with a 95% interval and the mean review time.
 
 ## Tests
 

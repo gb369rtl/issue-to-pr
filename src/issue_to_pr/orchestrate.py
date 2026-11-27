@@ -8,6 +8,7 @@ as the model sees it, the image or scratch copy, and the baseline.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .agent.runner import Budget, RunResult, run_issue
+from .errors import technical
 from .issue import Issue
 from .llm import LLM, Usage
 from .sandbox.docker import DependencyInstallError, DockerSandbox
@@ -65,6 +67,7 @@ async def solve_issue(
     require_reproduction: bool = True,
     run_id: str | None = None,
     should_stop: Callable[[], bool] | None = None,
+    describe_error: Callable[[BaseException], str] | None = None,
 ) -> Outcome:
     """`sandbox` may be passed ready-made: a benchmark task's prebuilt image, or a LocalSandbox.
 
@@ -153,6 +156,7 @@ async def solve_issue(
                 on_event=on_event,
                 run_id=run_id,
                 should_stop=should_stop,
+                describe_error=describe_error,
             )
             patch = verifier.last_patch if result.status == "resolved" else await asyncio.to_thread(sandbox.export_patch)
             # Keep the exact patch the verdict was computed on, so it can be downloaded and applied as is.
@@ -165,5 +169,7 @@ async def solve_issue(
     except Exception as exc:
         run = store.run(run_id)
         if run is not None and run["status"] in ("queued", "running"):
-            store.finish_run(run_id, status="error", reason=f"{type(exc).__name__}: {exc}")
+            reason = describe_error(exc) if describe_error else f"{type(exc).__name__}: {exc}"
+            kept = json.loads(run["result_json"]) if run.get("result_json") else {}
+            store.finish_run(run_id, status="error", reason=reason, result_json={**kept, "error": technical(exc)})
         raise

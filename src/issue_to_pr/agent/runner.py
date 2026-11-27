@@ -17,6 +17,7 @@ from typing import Any
 
 from mcp import Client
 
+from ..errors import technical
 from ..issue import Issue
 from ..llm import LLM, ToolResult, ToolResultsMessage, ToolSpec, Usage, UserMessage
 from ..store import RunStore
@@ -117,13 +118,16 @@ async def run_issue(
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
     run_id: str | None = None,
     should_stop: Callable[[], bool] | None = None,
+    describe_error: Callable[[BaseException], str] | None = None,
 ) -> RunResult:
     """Run the agent on one issue.
 
     `run_id` continues a run already in the store (the orchestrator records the
     sandbox setup first); otherwise a new run is created. `should_stop` is
     checked before every model call: when it returns true the run ends as
-    "stopped" with the work so far recorded.
+    "stopped" with the work so far recorded. `describe_error` turns an
+    exception into the reason stored with an "error" status (the viewer
+    passes one that writes a sentence); the technical line is kept too.
     """
     emit = on_event or (lambda kind, data: None)
     if run_id is None:
@@ -300,14 +304,17 @@ async def run_issue(
             final = (await clients["repo"].call_tool("diff", {})).structured_content or {}
             diff_text, files = final.get("diff", ""), final.get("files", [])
     except Exception as exc:  # recorded, then re-raised so callers see it too
-        status, reason = "error", f"{type(exc).__name__}: {exc}"
-        _finish(store, run_id, status, reason, attempt, tool_calls, usage, started, diff_text, files, submission, verdict)
+        status = "error"
+        reason = describe_error(exc) if describe_error else f"{type(exc).__name__}: {exc}"
+        _finish(store, run_id, status, reason, attempt, tool_calls, usage, started, diff_text, files, submission, verdict,
+                error=technical(exc))
         raise
 
     return _finish(store, run_id, status, reason, attempt, tool_calls, usage, started, diff_text, files, submission, verdict)
 
 
-def _finish(store, run_id, status, reason, attempt, tool_calls, usage, started, diff_text, files, submission, verdict) -> RunResult:
+def _finish(store, run_id, status, reason, attempt, tool_calls, usage, started, diff_text, files, submission, verdict,
+            error: str = "") -> RunResult:
     result = RunResult(
         run_id=run_id,
         status=status,
@@ -333,6 +340,6 @@ def _finish(store, run_id, status, reason, attempt, tool_calls, usage, started, 
         cache_write=usage.cache_write_tokens,
         cost_usd=usage.cost_usd,
         duration_s=result.duration_s,
-        result_json=result.to_json(),
+        result_json={**result.to_json(), **({"error": error} if error else {})},
     )
     return result

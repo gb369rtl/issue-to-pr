@@ -165,6 +165,10 @@ def test_queued_and_running_runs_can_be_stopped(tmp_path):
     gate.set()
     run = wait_for(store, first)
     assert run["status"] == "stopped" and run["reason"] == "stopped on request before it finished"
+    # The record is final before the worker has removed its scratch copy; wait for the worker too.
+    end = time.monotonic() + 30
+    while manager.is_managed(first) and time.monotonic() < end:
+        time.sleep(0.05)
     assert not manager.is_managed(first)
     assert list(tmp_path.glob("itp-run-*")) == []  # the scratch copies are gone
     manager.shutdown()
@@ -173,9 +177,15 @@ def test_queued_and_running_runs_can_be_stopped(tmp_path):
 def test_an_error_becomes_a_sentence(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite3")
     manager = RunManager(store, Settings(scratch=tmp_path), llm_factory=lambda spec: ScriptedLLM([]))
-    run = wait_for(store, manager.submit(request_for(Catalog.build([]))))
+    run_id = manager.submit(request_for(Catalog.build([])))
+    end = time.monotonic() + 60
+    while store.run(run_id)["status"] in ("queued", "running") and time.monotonic() < end:
+        time.sleep(0.01)
+    # Read the moment the status changes: the sentence is stored in the same write, so no raw
+    # exception name ever shows first.
+    run = store.run(run_id)
     assert run["status"] == "error"
-    assert run["reason"].startswith("The scripted stand-in ran out of steps.")
+    assert run["reason"] == "The scripted stand-in ran out of steps. It only knows the demo issue's fix, so it could not go on."
     assert json.loads(run["result_json"])["error"].startswith("ScriptExhausted")
     manager.shutdown()
 

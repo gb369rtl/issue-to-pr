@@ -24,11 +24,12 @@ from pathlib import Path
 from typing import Any
 
 from ..agent.runner import Budget
+from ..errors import friendly_error, root_cause, technical
 from ..issue import MAX_ISSUE_CHARS, Issue
-from ..llm import LLM, LLMError, ScriptExhausted, make_llm
+from ..llm import LLM, make_llm
 from ..llm.factory import KEY_VARS, parse_spec
 from ..orchestrate import solve_issue
-from ..sandbox.docker import DockerSandbox, SandboxError, docker_status
+from ..sandbox.docker import DockerSandbox, docker_status
 from ..sandbox.local import DEFAULT_TEST_CMD, LocalSandbox
 from ..store import RunStore
 
@@ -282,36 +283,6 @@ def parse_form(
     return RunRequest(repo, Issue(number=number, title=title, body=body), model, spec, sandbox, limits), {}
 
 
-# ---------------------------------------------------------------- errors in words
-
-
-def root_cause(exc: BaseException) -> BaseException:
-    """The first real error inside the exception groups the MCP client's task groups raise."""
-    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
-        exc = exc.exceptions[0]
-    return exc
-
-
-def friendly_error(exc: BaseException) -> str:
-    """One sentence for a person, instead of a traceback."""
-    exc = root_cause(exc)
-    text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
-    if isinstance(exc, ScriptExhausted):
-        return "The scripted stand-in ran out of steps. It only knows the demo issue's fix, so it could not go on."
-    if isinstance(exc, SandboxError):
-        return f"The sandbox failed: {text[:300]}"
-    if isinstance(exc, LLMError):
-        return f"The model provider returned an error: {text[:300]}"
-    if isinstance(exc, subprocess.CalledProcessError | FileNotFoundError):
-        return f"A command needed to prepare the repository failed: {text[:300]}"
-    name = type(exc).__name__
-    if "auth" in name.lower() or "permission" in name.lower():
-        return "The model provider rejected the key. Check the key in the environment and restart the server."
-    if "notfound" in name.lower():
-        return f"The model provider did not recognise the request, often a model id it does not offer: {text[:200]}"
-    return f"The run stopped on an unexpected error ({name}). The trajectory has the steps up to that point."
-
-
 # ---------------------------------------------------------------- the queue
 
 
@@ -476,19 +447,17 @@ class RunManager:
                     repo=repo, issue=request.issue, llm=llm, store=self.store,
                     repository="demo-repo" if request.repo.is_demo else request.repo.name,
                     budget=request.budget, effort=request.limits.effort, sandbox=sandbox,
-                    run_id=run_id, should_stop=job.stop.is_set,
+                    run_id=run_id, should_stop=job.stop.is_set, describe_error=friendly_error,
                 )
             )
         except Exception as exc:  # the run page shows the sentence; the log keeps the detail
             log.warning("run %s ended on an error: %r", run_id, root_cause(exc))
             run = self.store.run(run_id)
-            # A run that already reached its own end keeps it; only a live or errored run takes the sentence.
-            if run is not None and run["status"] in ("queued", "running", "error") and self._closed:
+            if run is not None and self._closed and run["status"] in ("queued", "running", "error"):
                 self.store.finish_run(run_id, status="stopped", reason="stopped because the server shut down")
-            elif run is not None and run["status"] in ("queued", "running", "error"):
-                self.store.finish_run(run_id, status="error", reason=friendly_error(exc))
-                cause = root_cause(exc)
-                self.store.merge_result(run_id, {"error": f"{type(cause).__name__}: {cause}"[:2000]})
+            elif run is not None and run["status"] in ("queued", "running"):
+                # Failed before the orchestrator took over (preparing the repository, building the model).
+                self.store.finish_run(run_id, status="error", reason=friendly_error(exc), result_json={"error": technical(exc)})
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
             self._forget(run_id)

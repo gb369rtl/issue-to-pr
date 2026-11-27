@@ -108,9 +108,15 @@ async def solve_issue(
         return bool(should_stop and should_stop())
 
     try:
+        summary = f"issue #{issue.number} as the model will see it"
+        if issue.left_out:
+            n = len(issue.left_out)
+            summary += (f"; {n} comment{'s' if n != 1 else ''} left out, written by someone who is neither the issue's "
+                        "author nor the repository's owner, a member or a collaborator")
         setup(
-            "issue", f"issue #{issue.number} as the model will see it",
-            arguments={"sandbox": sandbox.kind, "repository": repository, "number": issue.number},
+            "issue", summary,
+            arguments={"sandbox": sandbox.kind, "repository": repository, "number": issue.number,
+                       "comments": len(issue.comments), "comments_left_out": list(issue.left_out)},
             result=issue.as_prompt(),
         )
         if wants_stop():

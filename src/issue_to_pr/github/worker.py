@@ -27,6 +27,7 @@ from ..review import describe
 from ..store import RunStore
 from .api import GitHub, new_client
 from .text import failure_comment, pr_body, pr_title
+from .thread import trusted_comments
 
 log = logging.getLogger("issue_to_pr.worker")
 
@@ -79,6 +80,15 @@ def _git(cwd: Path, *args: str, env: dict[str, str], input: bytes | None = None)
     return done.stdout.decode("utf-8", "replace")
 
 
+def issue_from_github(data: dict[str, Any], comments: list[dict[str, Any]]) -> Issue:
+    """The issue as the model will see it: its title and body, and only the comments it may trust."""
+    kept, left = trusted_comments(data, comments)
+    return Issue(
+        int(data["number"]), data.get("title") or "", data.get("body") or "", kept, data.get("html_url", ""),
+        left_out=tuple(str(x) for x in left),
+    )
+
+
 def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
     """Handle one job end to end. Returns what happened, for logs and tests."""
     client = new_client(cfg.transport)
@@ -90,8 +100,10 @@ def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
 
         info = gh.repository()
         data = gh.issue(job.number)
-        comments = tuple(c.get("body") or "" for c in gh.comments(job.number))
-        issue = Issue(job.number, data.get("title") or "", data.get("body") or "", comments, data.get("html_url", ""))
+        issue = issue_from_github({**data, "number": job.number}, gh.comments(job.number))
+        if issue.left_out:
+            log.info("job %s: %d comment(s) left out, not by the issue's author or someone with access: %s",
+                     job.key, len(issue.left_out), ", ".join(issue.left_out))
         env = _git_env(token)
 
         with tempfile.TemporaryDirectory(prefix="itp-clone-") as tmp:

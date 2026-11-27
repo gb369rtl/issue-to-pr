@@ -69,7 +69,9 @@
     <details class="detail"><summary>Technical detail</summary><pre class="log-tail">{{ result.error }}</pre></details>
     {% endif %}
     {% if issue_text %}
-    <details class="detail"><summary>The issue as the model saw it</summary><pre class="issue-text">{{ issue_text }}</pre></details>
+    <details class="detail"><summary>The issue as the model saw it</summary>
+      {% if left_out %}<p class="hint">{{ left_out | length }} comment{{ "s" if left_out | length != 1 else "" }} left out, because {{ "they were" if left_out | length != 1 else "it was" }} written by someone who is neither the issue's author nor the repository's owner, a member or a collaborator: <span class="mono">{{ left_out | join(", ") }}</span>.</p>{% endif %}
+      <pre class="issue-text">{{ issue_text }}</pre></details>
     {% endif %}
 
     <section aria-labelledby="h-stages">

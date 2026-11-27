@@ -10,9 +10,14 @@ replays it in a fresh container from the clean image:
 2. With the whole patch applied, the reproducing test must pass.
 3. The whole suite must have no failures beyond the baseline taken before the
    agent started. A failure that passes on a re-run is reported as flaky.
-4. The repository's own checks (checks.py) that passed before the change must
+4. Every changed Python source file must compile and import with the
+   repository's own Python, and the lines the patch added must not use a name
+   or a module attribute that does not exist (mcp_servers/import_check.py),
+   whether or not a test reaches them. A file that did not import before the
+   change is reported and left out.
+5. The repository's own checks (checks.py) that passed before the change must
    pass after it.
-5. If the patch changes existing test files, the verdict passes but needs a
+6. If the patch changes existing test files, the verdict passes but needs a
    person's review: every edited test is named with its changed lines, and the
    files' original versions are run against the patched code, so a test whose
    expectation the patch rewrote shows up as failing (see review.py).
@@ -28,7 +33,7 @@ from .agent.runner import Submission, Verdict
 from .checks import Check, run_check
 from .mcp_servers.testrunner import TestRunResult
 from .review import TestChange, edited_definitions, existing_test_files, merge
-from .rules import check_patch, split_patch
+from .rules import added_lines, check_patch, is_test_file, parse_patch, split_patch
 from .sandbox.docker import DockerSandbox
 
 # A reproducing test that fails with one of these never reached the code under test.
@@ -97,6 +102,8 @@ class ExternalVerifier:
         try:
             existing = existing_test_files(patch)
             originals = {path: box.read_text(path) for path in existing}
+            sources, old_sources = changed_sources(patch)
+            imports_before = box.run_import_check([{"path": p, "added": []} for p in old_sources]) if old_sources else {}
             if box.apply_patch(tests_part).returncode != 0:
                 return Verdict(False, "The test changes do not apply to a clean checkout.", {"stage": "apply"})
             before = box.run_tests([repro]) if repro else box.run_tests([])
@@ -137,6 +144,14 @@ class ExternalVerifier:
             }
             if new_failures or new_errors:
                 return Verdict(False, "The fix breaks other tests: " + ", ".join((new_failures + new_errors)[:20]), details)
+            if sources:
+                lines = added_lines(patch)
+                after_imports = box.run_import_check([{"path": p, "added": lines.get(p, [])} for p in sources])
+                details["imports"], problems = import_findings(imports_before, after_imports)
+                if problems:
+                    return Verdict(False, "Changed code does not import, or uses a name or a module attribute that does "
+                                          "not exist:\n" + "\n".join(f"- {p}" for p in problems[:20]),
+                                   {**details, "stage": "imports"})
             details["checks"] = self._run_checks(box)
             broken = [c for c in details["checks"] if c["before"] == "passed" and c["after"] == "failed"]
             if broken:
@@ -182,6 +197,40 @@ class ExternalVerifier:
             if e.nodeid not in self.baseline.collection_errors
         }
         return merge(edits, failures, uncollectable)
+
+
+def changed_sources(patch: str) -> tuple[list[str], list[str]]:
+    """The Python source files a patch adds or changes (tests aside: collection imports those), and those that existed before."""
+    files = [f for f in parse_patch(patch)
+             if f.path.endswith(".py") and not f.is_deleted and not is_test_file(f.path)
+             and f.path.rsplit("/", 1)[-1] not in ("setup.py", "conftest.py")]
+    return [f.path for f in files], [f.path for f in files if not f.is_new]
+
+
+def import_findings(before: dict[str, Any], after: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """What the import check found that the patch caused, as file:line sentences; and the record for the verdict."""
+    if "error" in after:
+        # The check itself could not run here (an unusual environment): say so, but do not fail the patch for it.
+        return {"error": after["error"], "files": [], "problems": [], "left_out": []}, []
+    broken_before = {
+        f["path"] for f in before.get("files", []) if any(p["kind"] in ("import", "syntax") for p in f["problems"])
+    }
+    problems: list[str] = []
+    left_out: list[str] = []
+    for f in after.get("files", []):
+        for p in f["problems"]:
+            text = f"{p.get('file') or f['path']}:{p.get('line') or '?'}: {p['message']}"
+            if p["kind"] in ("import", "syntax") and f["path"] in broken_before:
+                left_out.append(text)
+            else:
+                problems.append(text)
+    record = {
+        "python": after.get("python"),
+        "files": [{"path": f["path"], "module": f.get("module"), "imported": f.get("imported")} for f in after.get("files", [])],
+        "problems": problems,
+        "left_out": left_out,
+    }
+    return record, problems
 
 
 def _checks_problem(broken: list[dict[str, Any]]) -> str:

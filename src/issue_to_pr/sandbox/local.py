@@ -16,6 +16,7 @@ What it keeps from the Docker path:
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,9 @@ from mcp.client.stdio import get_default_environment
 
 from ..agent.launch import LocalLauncher
 from ..mcp_servers.testrunner import TestRunResult
-from .docker import SandboxError, snapshot
+from .docker import SandboxError, import_report, python_of, snapshot
+
+IMPORT_CHECK = Path(__file__).resolve().parents[1] / "mcp_servers" / "import_check.py"
 
 DEFAULT_TEST_CMD = f'"{sys.executable}" -m pytest'
 RUNNER_IDENT = ["-c", "user.name=runner", "-c", "user.email=runner@localhost", "-c", "commit.gpgsign=false"]
@@ -114,6 +117,18 @@ class LocalSandbox:
             out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             return -1, out, True
         return done.returncode, done.stdout + done.stderr, False
+
+    def run_import_check(self, files: list[dict], timeout: float = 180) -> dict:
+        """Compile and import changed files with the tests' Python, without the server's secrets."""
+        assert self.workdir is not None
+        spec = json.dumps({"root": str(self.workdir), "files": files})
+        env = {**get_default_environment(), "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            done = subprocess.run([python_of(self.test_cmd), str(IMPORT_CHECK)], input=spec, capture_output=True,
+                                  text=True, timeout=timeout, cwd=self.workdir, env=env)
+        except subprocess.TimeoutExpired:
+            return {"error": f"the import check did not finish within {timeout:.0f} s"}
+        return import_report(done.stdout, done.stderr)
 
     def read_text(self, path: str) -> str | None:
         """A file in the working copy as text, or None if it is not there or lies outside the copy."""

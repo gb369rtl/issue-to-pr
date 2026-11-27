@@ -19,6 +19,7 @@ Rules the runner enforces. A change that breaks one is not pushed.
 - Change an existing test only when the issue shows its expectation is wrong, and then name the test and say why in your plan. The runner shows every change to an existing test to a person, and runs the test's original version against your fix.
 - Do not change CI files, lock files, anything under .github, or test configuration such as conftest.py, or the configuration of linters and type checkers.
 - If pyproject.toml has a [tool.issue-to-pr.checks] table, the runner also runs those commands (lint, type check) after the tests. A check that passed before your change must pass after it, so run them yourself before you submit.
+- Every changed Python file must compile and import, and the lines you add must not use a name or a module attribute that does not exist, even where no test reaches them.
 - Keep the change under about 300 changed lines.
 - Do not add a dependency.
 

@@ -26,6 +26,12 @@ TEST_CONFIG_PATTERNS = ("conftest.py", "*/conftest.py", "pytest.ini", "tox.ini",
 DEPENDENCY_PATTERNS = ("requirements*.txt", "*/requirements*.txt", "setup.py", "setup.cfg", "pyproject.toml", "Pipfile", "environment.yml")
 # Sections of shared config files that only matter to the test run.
 TEST_CONFIG_SECTIONS = re.compile(r"^\s*\[(tool:pytest|pytest|tool\.pytest[^\]]*|coverage:[^\]]*|tool\.coverage[^\]]*)\]")
+# The repository's own checks (checks.py) and the configuration of the tools they run.
+CHECK_CONFIG_PATTERNS = ("ruff.toml", ".ruff.toml", "mypy.ini", ".mypy.ini", ".flake8", "pyrightconfig.json",
+                         ".pylintrc", "pylintrc", ".isort.cfg")
+CHECK_CONFIG_SECTIONS = re.compile(
+    r"^\s*\[(tool\.issue-to-pr[^\]]*|tool\.(ruff|mypy|pyright|pylint|black|isort)[^\]]*|mypy[^\]]*|flake8|pylint[^\]]*|isort)\]"
+)
 DEPENDENCY_KEYS = re.compile(r"(install_requires|dependencies|requires\s*=|extras_require|optional-dependencies)", re.I)
 # Decorators, a module-level `pytestmark = pytest.mark.skip`, calls that skip at run time, and unittest's forms.
 SKIP_MARKERS = re.compile(
@@ -128,6 +134,10 @@ def check_patch(patch: str, max_changed_lines: int = MAX_CHANGED_LINES) -> list[
             found.append(Violation("test-config", path, "test configuration may not change"))
         elif path.endswith((".cfg", ".toml", ".ini")) and _touches_section(f, TEST_CONFIG_SECTIONS):
             found.append(Violation("test-config", path, "a test configuration section changed"))
+        if _matches(path, CHECK_CONFIG_PATTERNS):
+            found.append(Violation("check-config", path, "the configuration of the repository's checks may not change"))
+        elif path.endswith((".cfg", ".toml", ".ini")) and _touches_section(f, CHECK_CONFIG_SECTIONS):
+            found.append(Violation("check-config", path, "a check configuration section changed"))
         if _matches(path, DEPENDENCY_PATTERNS) and any(DEPENDENCY_KEYS.search(l) for l in f.added + f.removed):
             found.append(Violation("new-dependency", path, "dependencies may not change"))
         elif path.rsplit("/", 1)[-1].startswith("requirements") and f.added:

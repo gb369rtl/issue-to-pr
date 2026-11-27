@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .agent.runner import Budget, RunResult, run_issue
+from .checks import Check, describe_baseline, read_checks, run_check
 from .errors import technical
 from .issue import Issue
 from .llm import LLM, Usage
@@ -151,9 +152,18 @@ async def solve_issue(
                              "collection_errors": list(baseline.collection_errors)})
             if on_event:
                 on_event("baseline", {"passed": baseline.passed, "failing": sorted(baseline.failing)})
+            checks, problem = read_checks(await asyncio.to_thread(sandbox.read_text, "pyproject.toml"))
+            check_baseline: list[dict[str, Any]] = []
+            if checks or problem:
+                t0 = time.perf_counter()
+                check_baseline = [await asyncio.to_thread(run_check, sandbox, c) for c in checks]
+                setup("checks", describe_baseline(check_baseline, problem), ms=(time.perf_counter() - t0) * 1000,
+                      is_error=bool(problem), arguments={"checks": check_baseline, "problem": problem})
             if wants_stop():
                 return stopped("after the baseline, before the agent started")
-            verifier = ExternalVerifier(sandbox, baseline, require_reproduction=require_reproduction)
+            verifier = ExternalVerifier(sandbox, baseline, require_reproduction=require_reproduction,
+                                        repo_checks=[Check(r["name"], r["command"]) for r in check_baseline],
+                                        checks_before={r["name"]: r["passed"] for r in check_baseline})
             result = await run_issue(
                 issue=issue,
                 llm=llm,

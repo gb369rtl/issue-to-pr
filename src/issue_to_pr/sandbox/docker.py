@@ -262,6 +262,18 @@ class DockerSandbox:
             input=patch, check=False,
         )
 
+    def run_command(self, command: str, timeout: float = 600) -> tuple[int, str, bool]:
+        """Run a shell command in the workspace as the agent user, network off (runner use: the repository's checks).
+
+        `timeout` is enforced inside the container, so a check that hangs is killed there, not left running.
+        Returns the exit code, the output and whether it timed out.
+        """
+        done = _docker(
+            "exec", "-w", self.workdir, self.container, "timeout", "--kill-after=10", str(int(timeout)), "bash", "-c", command,
+            timeout=timeout + 60, check=False,
+        )
+        return done.returncode, done.stdout + done.stderr, done.returncode in (124, 137)
+
     def read_text(self, path: str) -> str | None:
         """A file in the workspace as text, or None if it is not there (runner use)."""
         done = _docker("exec", "-w", self.workdir, self.container, "cat", "--", path, check=False)

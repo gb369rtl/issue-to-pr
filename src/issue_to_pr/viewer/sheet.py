@@ -448,6 +448,7 @@ def _certificate(details: dict[str, Any]) -> dict[str, Any]:
         "new_failures": details.get("new_failures") or [],
         "baseline_failing": details.get("baseline_failing") or [],
         "flaky": details.get("flaky") or [],
+        "checks": details.get("checks") or [],
     }
 
 
@@ -534,6 +535,7 @@ SHORT_PROBLEMS = [
     ("flaky", "flaky test"),
     ("still fails after the fix", "test still fails"),
     ("breaks other tests", "new test failures"),
+    ("The repository's check", "a repository check fails"),
     ("does not pass", "test does not pass"),
 ]
 

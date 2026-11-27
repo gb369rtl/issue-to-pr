@@ -10,7 +10,9 @@ replays it in a fresh container from the clean image:
 2. With the whole patch applied, the reproducing test must pass.
 3. The whole suite must have no failures beyond the baseline taken before the
    agent started. A failure that passes on a re-run is reported as flaky.
-4. If the patch changes existing test files, the verdict passes but needs a
+4. The repository's own checks (checks.py) that passed before the change must
+   pass after it.
+5. If the patch changes existing test files, the verdict passes but needs a
    person's review: every edited test is named with its changed lines, and the
    files' original versions are run against the patched code, so a test whose
    expectation the patch rewrote shows up as failing (see review.py).
@@ -23,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .agent.runner import Submission, Verdict
+from .checks import Check, run_check
 from .mcp_servers.testrunner import TestRunResult
 from .review import TestChange, edited_definitions, existing_test_files, merge
 from .rules import check_patch, split_patch
@@ -58,7 +61,10 @@ class ExternalVerifier:
     # reproducing test, just a source change that keeps the suite green.
     require_reproduction: bool = True
     last_patch: str = ""
-    checks: list[dict[str, Any]] = field(default_factory=list)
+    checks: list[dict[str, Any]] = field(default_factory=list)  # one record per submission the verifier judged
+    # The repository's own checks, and whether each passed before the agent started.
+    repo_checks: list[Check] = field(default_factory=list)
+    checks_before: dict[str, bool] = field(default_factory=dict)
 
     async def __call__(self, submission: Submission, clients: Any = None) -> Verdict:
         return await asyncio.to_thread(self.check, submission)
@@ -131,10 +137,27 @@ class ExternalVerifier:
             }
             if new_failures or new_errors:
                 return Verdict(False, "The fix breaks other tests: " + ", ".join((new_failures + new_errors)[:20]), details)
+            details["checks"] = self._run_checks(box)
+            broken = [c for c in details["checks"] if c["before"] == "passed" and c["after"] == "failed"]
+            if broken:
+                return Verdict(False, _checks_problem(broken), {**details, "stage": "checks"})
             details["review"] = [item.to_json() for item in self._review(box, existing, originals)]
             return Verdict(True, "", details)
         finally:
             box.stop()
+
+    def _run_checks(self, box: DockerSandbox) -> list[dict[str, Any]]:
+        """Run each check that passed before the change; one that already failed is reported and left out."""
+        out = []
+        for check in self.repo_checks:
+            if not self.checks_before.get(check.name):
+                out.append({"name": check.name, "command": check.command, "before": "failed", "after": "not run",
+                            "exit_code": None, "tail": ""})
+                continue
+            r = run_check(box, check)
+            out.append({"name": check.name, "command": check.command, "before": "passed",
+                        "after": "passed" if r["passed"] else "failed", "exit_code": r["exit_code"], "tail": r["tail"]})
+        return out
 
     def _review(self, box: DockerSandbox, existing: list[str], originals: dict[str, str | None]) -> list[TestChange]:
         """Name every edit to an existing test, then run the original test files against the patched code."""
@@ -159,6 +182,15 @@ class ExternalVerifier:
             if e.nodeid not in self.baseline.collection_errors
         }
         return merge(edits, failures, uncollectable)
+
+
+def _checks_problem(broken: list[dict[str, Any]]) -> str:
+    parts = []
+    for c in broken:
+        tail = "\n".join(c["tail"].splitlines()[-15:])
+        parts.append(f"The repository's check `{c['name']}` (`{c['command']}`) passed before the change and fails after it "
+                     f"(exit {c['exit_code']}):\n{tail}")
+    return "\n\n".join(parts)
 
 
 def _reproduction_problem(run: TestRunResult, repro: str) -> str | None:

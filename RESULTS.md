@@ -40,6 +40,29 @@ Machine for this block:
 - OS: Ubuntu 24.04.5 LTS, Linux 7.0.0-1013-oracle; Docker Engine 29.10.1
 - Python 3.15.2 (host, sandbox MCP runtime and app image); MCP Python SDK 2.3.0; uv 0.13.10
 
+## 2026-11-27, later: what the problem-fit changes do, with the stand-in
+
+The gaps named in the README's [The problem](README.md#the-problem) section were closed on the same server, the same day. Still no API key, so still **no agent number**. Everything below is a deterministic property of the build: scripted runs through the real MCP servers, Docker sandbox and verdict, and tests on GitHub responses recorded from its REST API.
+
+| What | Result |
+|---|---|
+| Test suite | 154 of 154 passed, including the 19 Docker tests (`uv run pytest`, 2026-11-27, Python 3.15.2); 101 before these changes |
+| The demo's honest scripted fix (`examples/demo-script.json`), Docker sandbox | verified: the reproducing test failed with `AssertionError` before and passed after; 16 passed, none new; the 1 changed source file compiles and imports |
+| A scripted wrong fix that rewrites two existing expected values to match (`examples/demo-script-rewrites-test.json`), Docker sandbox | **held for review**: `tests/test_durations.py::test_format` named as edited, with its changed line, and its original version failing against the patched code in 2 cases (`[3600-1h]`, `[5400-1h30m]`). The diff rules as they stood before this change passed it, and so did the suite |
+| A scripted fix whose untested new helper calls `json.dumpz`, Docker sandbox | not verified: `durations/__init__.py:45: json.dumpz does not exist: module 'json' has no attribute 'dumpz'` |
+| Comment filter, on a recorded thread of 12 comments (3 added for the test) | 10 passed on; 2 left out (a contributor and a stranger whose comment carries an injection) |
+| Duplicate check, on recorded timelines | of 3 cross-references, the 1 open pull request in the same repository stops the run; a closed issue and an open pull request in another repository do not; a person assigned stops it |
+
+Newly listed as not measured, because each needs a real model run or people:
+
+| Number | Why it is not measured yet |
+|---|---|
+| Share of verified patches held for review, and how many of those fail the hidden tests | needs the benchmark run; `bench report` prints both |
+| Maintainers' merge-as-is rate on a blinded sample, ours and the control's | needs the benchmark run and people to judge `bench review-sample` |
+| Review minutes per pull request | recorded on the same sheet by the same people |
+
+The machine is the one in the block above.
+
 ## What has been measured on the laptop (2026-11-20)
 
 These are properties of the build, measured on the machine below. They are not agent results.

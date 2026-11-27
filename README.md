@@ -1,12 +1,38 @@
 # Issue to PR
 
-A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. Every tool the agent uses is reached over MCP. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
+A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool the agent uses is reached over MCP. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
 
 ![A verified run: the verdict, the six stages, the test certificate and the change](docs/run.png)
 
-<img src="docs/run-phone.png" alt="The same run on a phone" width="260"> <img src="docs/new-run.png" alt="The New run form" width="560">
+<img src="docs/run-phone.png" alt="A run held for review, on a phone" width="260"> <img src="docs/new-run.png" alt="The New run form" width="560">
 
 The design this was built from is in [DESIGN.md](DESIGN.md). Where the build departs from it, the reason is under [Departures from the design](#departures-from-the-design). Measured numbers are in [RESULTS.md](RESULTS.md).
+
+## The problem
+
+Maintainers who let an agent turn issues into pull requests get pull requests that pass the tests and still should not be merged, more of them than anyone can review, and a new way in for attackers. When maintainers of scikit-learn, Sphinx and pytest reviewed grader-passing agent pull requests without knowing who wrote them, they would have merged roughly half ([METR, 2026-03-10](https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/)). Of 600 agent pull requests that were not merged, 38% were abandoned or never meaningfully reviewed and 23% duplicated other work ([Ehsani et al., 2026](https://arxiv.org/html/2601.15195)). In February 2026, an issue title fed to an agent led to stolen release tokens and a malicious `cline@2.3.0` on npm ([Clinejection](https://adnanthekhan.com/posts/clinejection)).
+
+| What users run into | Evidence | What issue-to-pr does | Proof |
+|---|---|---|---|
+| Untrusted issue text steers the agent into leaking secrets or changing what it should not | A malicious npm release from an injected issue title ([Clinejection](https://adnanthekhan.com/posts/clinejection)); PR titles, issue bodies and comments made three vendors' agents leak their own credentials ([Comment and Control](https://labs.cloudsecurityalliance.org/research/csa-research-note-comment-control-github-prompt-injection-20/)) | In the Docker sandbox the agent has no network and no token, and only the patch leaves it. Hidden text is stripped from the issue. Only comments by the repository's owner, members and collaborators reach the model, plus the issue author's comments up to the moment the run was asked for; the title and body are the ones from that moment. The run log names every comment left out and why | [hostile issue](tests/test_sandbox.py), [comments](tests/test_github_thread.py), [end to end](tests/test_stage5_github_flow.py) |
+| Tests rewritten so a wrong fix passes | In [ImpossibleBench](https://arxiv.org/html/2510.20270v1), GPT-5 cheated on 54% of tasks and Claude Opus 4.1 on 46% | Deleting, skipping or net-weakening a test is refused. Any other edit to an existing test is **held for review**: the verdict names the test, shows the changed lines, and runs the file's original version against the patched code ([the rule](#changes-to-existing-tests)) | [tests/test_test_edits.py](tests/test_test_edits.py), [tests/test_review.py](tests/test_review.py) |
+| A pull request that passes the tests but is wrong | About half of grader-passing PRs would not be merged ([METR](https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/)); 66% of developers say AI code is "almost right, but not quite" ([Stack Overflow 2025](https://stackoverflow.blog/2025/07/29/developers-remain-willing-but-reluctant-to-use-ai-the-2025-developer-survey-results-are-here/)) | Reproduce first: the agent's new test must fail on the unfixed code for the reported reason, not an import error, and pass after the fix. The runner, not the agent, checks this in a fresh container. `bench review-sample` draws a blinded sample for people to judge | [tests/test_stage4_verdict.py](tests/test_stage4_verdict.py); mergeability not measured yet ([RESULTS.md](RESULTS.md)) |
+| Duplicate and unwanted pull requests | 23% of 600 unmerged agent PRs were duplicates ([Ehsani et al.](https://arxiv.org/html/2601.15195)); tldraw began closing all outside PRs | Only a maintainer can start a run (label, or `/agent fix` with write access). No run starts if an open pull request already references the issue or someone else is assigned; the issue is told why. PRs open as drafts | [tests/test_github_preflight.py](tests/test_github_preflight.py), [tests/test_github.py](tests/test_github.py) |
+| The pull request fails the project's CI | 17% of unmerged agent PRs failed CI; each failed check cut the odds of merging by about 15% ([Ehsani et al.](https://arxiv.org/html/2601.15195)) | The whole suite runs before and after, in a fresh container. A repository can name its own lint and type checks in `[tool.issue-to-pr.checks]`; one that passed before must pass after, and the agent cannot edit their configuration | [tests/test_checks.py](tests/test_checks.py) |
+| Calls to packages or APIs that do not exist | 19.7% of package dependencies in LLM code were hallucinated ([USENIX Security 2025](https://www.usenix.org/node/309432)) | No network during the run, and dependency changes are refused. Every changed file must compile and import, and a line the patch added that uses an undefined name or a missing module attribute (`json.loadz`) fails the verdict with its file and line, even where no test reaches it | [tests/test_import_check.py](tests/test_import_check.py) |
+| Claims in the PR text nobody checked | Agent PRs claimed "2x" speed-ups without benchmarks ([dotnet/runtime](https://devblogs.microsoft.com/dotnet/ten-months-with-cca-in-dotnet-runtime/)) | The runner writes the PR body and commit message from its own checks; the model's words appear only as plain text in a code block | [tests/test_github.py](tests/test_github.py) |
+| Review is the bottleneck | Merged agent PRs drew 16.5 review comments against 12.4 for people's, and nine PRs took 5 to 9 hours to review ([dotnet/runtime](https://devblogs.microsoft.com/dotnet/ten-months-with-cca-in-dotnet-runtime/)) | Every run is a change sheet that leads with the verdict, the test certificate, any changed tests and the diff; the PR says the same, with a warning at the top when it needs review | not measured yet: `bench review-score` records review minutes once people judge the sample |
+
+### Not solved yet
+
+- **Revising a pull request after review comments.** In dotnet/runtime, agent PRs a person also pushed to succeeded 86.2% of the time, against 55.1% without. A run is one-shot today. It would take a `/agent revise` command from someone with write access that starts a run on the same branch, seeded with the diff and the review comments.
+- **Whether its pull requests would be merged.** Nothing about resolve rate, cost, time or mergeability has been measured: that needs a model key, the benchmark run, and people to judge the blinded sample.
+- **A wrong reading of the issue.** The agent writes its own reproducing test, so a misread issue produces a test that encodes the misreading, and the verdict passes it. Closing this would take the issue's author approving the reproducing test before the fix, or differential and mutation tests.
+- **Injected text that steers the content of the patch.** The Docker sandbox stops exfiltration, but the diff rules do not read what the code does. A static security scan in the verdict, and a review flag on new `subprocess`, `eval` or network calls, would narrow it.
+- **Drafts nobody reviews.** 38% of unmerged agent PRs were abandoned or never reviewed; nothing here reminds anyone about an old `agent/issue-N` draft or closes it.
+- **Repositories other than Python with pytest**, and setup derived from the repository's own CI rather than `--install-cmd`. A pull request linked to the issue only through GitHub's Development sidebar is not seen by the duplicate check.
+
+The full evidence, with every source and a problem-by-problem verdict written before these fixes, is in [docs/user-problems.md](docs/user-problems.md).
 
 ## Quick start
 
@@ -34,9 +60,11 @@ Here the Docker sandbox is the default. To work on your own code, set a model ke
 - **The run page** opens at once and follows the run live: the sandbox being prepared, the baseline, then every tool call, placed on the sheet by stage. **Stop run** ends it at the next step.
 - **When it finishes** the page leads with the verdict in one sentence, then the test certificate (the reproducing test before and after the change, and the whole suite in a fresh container), the diff with **Download .patch**, and the pull-request draft (title and body) exactly as the GitHub App would open it. A run without a verified fix shows the comment the App would post instead.
 - **Needs review.** A verified patch that changes an existing test is not refused, but it is not passed silently either: the verdict reads **Needs review**, and a section lists each changed test with its changed lines and whether its original version still passes against the patched code. The pull request opens with the same list as a warning at the top.
+
+![A run held for review: the verdict, the changed test with its changed line, and its original version failing against the patched code](docs/run-review.png)
 - **The register** (the home page) lists every run, including those started from the command line or GitHub, with its status, verdict, duration and cost.
 
-![The register: runs with their model, status, verdict, duration and cost](docs/register.png)
+![The register: runs with their model, status, verdict (verified, needs review, or why not), duration and cost](docs/register.png)
 
 ## Configuration
 
@@ -253,6 +281,8 @@ The web app's tests cover the New run form's checks (a stand-in on a real reposi
 
 A scripted agent that makes a wrong fix and rewrites two existing expected values to match is held for review in both sandboxes, with the test named, its changed line shown and its original version failing against the patched code (`tests/test_test_edits.py`).
 
+The GitHub tests run on issue, comment and timeline responses recorded from GitHub's REST API (trimmed and anonymised, `tests/fixtures/github`): comments from outside the repository never reach the model, an open pull request or another assignee stops a run before anything is cloned, and the issue is read as it was when the run was asked for. A repository's own check that a fix breaks, and a call to `json.dumpz` in a helper no test reaches, each fail the verdict in both sandboxes.
+
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
 
 ## Layout
@@ -316,5 +346,6 @@ The design was reviewed against the state of the field in November 2026 before t
 | 6 | Scoring | harness done; the measured run needs API keys |
 | 7 | The run viewer | done |
 | 8 | The web app: start, follow and stop runs from the browser; Docker image | done; the main job works from the UI with the stand-in and both sandboxes |
+| 9 | [The problem](#the-problem): test edits held for review, trusted comments only, the issue as it was when the run was asked for, the duplicate check, the repository's own checks, the import check, a blinded review sample | done; tested with the stand-in and with GitHub responses recorded from its REST API |
 
 What is left needs keys or approval: the real-model runs, the benchmark and its control, and the live GitHub check. [RESULTS.md](RESULTS.md) says exactly what has and has not been measured.

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..agent.runner import Budget
+from ..issue import split_left_out
 from ..review import describe as describe_review
 from ..rules import is_test_file, parse_patch
 
@@ -209,7 +210,7 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
         "diff": parse_diff(result.get("diff", "")),
         "sandbox": sandbox,
         "issue_text": setup["issue"]["result"] if "issue" in setup else None,
-        "left_out": json.loads(setup["issue"]["arguments"] or "{}").get("comments_left_out", []) if "issue" in setup else [],
+        "left_out": split_left_out(json.loads(setup["issue"]["arguments"] or "{}").get("comments_left_out", []) if "issue" in setup else []),
         "baseline": setup["baseline"]["summary"] if "baseline" in setup else None,
         "setup_log": result.get("log_tail") or (setup["image"]["result"] if "image" in setup and setup["image"]["is_error"] else None),
         "phase": phase(run, steps, config, sandbox),

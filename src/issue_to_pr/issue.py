@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MAX_ISSUE_CHARS = 20_000
+# How a comment left out for its time ends, in the run log: "author-1 (written after the run was asked for)".
+AFTER_REQUEST = "after the run was asked for"
 
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # Characters that render as nothing but can carry hidden instructions:
@@ -47,3 +49,22 @@ class Issue:
         for i, comment in enumerate(self.comments, start=1):
             parts += ["", f"Comment {i}:", sanitize(comment)]
         return "\n".join(parts)
+
+
+def split_left_out(left_out: tuple[str, ...] | list[str]) -> tuple[list[str], list[str]]:
+    """Comments left out because of who wrote them, and those left out because of when."""
+    late = [x for x in left_out if x.endswith(f"{AFTER_REQUEST})")]
+    return [x for x in left_out if x not in late], late
+
+
+def describe_left_out(left_out: tuple[str, ...] | list[str]) -> str:
+    """The run log's phrase for the comments that did not reach the model."""
+    outsiders, late = split_left_out(left_out)
+    parts = []
+    if outsiders:
+        parts.append(f"{len(outsiders)} written by someone who is neither the issue's author nor the repository's owner, "
+                     "a member or a collaborator")
+    if late:
+        parts.append(f"{len(late)} written or edited by the issue's author {AFTER_REQUEST}")
+    n = len(left_out)
+    return f"{n} comment{'s' if n != 1 else ''} left out: " + "; ".join(parts)

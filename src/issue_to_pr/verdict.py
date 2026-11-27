@@ -149,9 +149,7 @@ class ExternalVerifier:
                 after_imports = box.run_import_check([{"path": p, "added": lines.get(p, [])} for p in sources])
                 details["imports"], problems = import_findings(imports_before, after_imports)
                 if problems:
-                    return Verdict(False, "Changed code does not import, or uses a name or a module attribute that does "
-                                          "not exist:\n" + "\n".join(f"- {p}" for p in problems[:20]),
-                                   {**details, "stage": "imports"})
+                    return Verdict(False, _imports_problem(problems), {**details, "stage": "imports"})
             details["checks"] = self._run_checks(box)
             broken = [c for c in details["checks"] if c["before"] == "passed" and c["after"] == "failed"]
             if broken:
@@ -231,6 +229,17 @@ def import_findings(before: dict[str, Any], after: dict[str, Any]) -> tuple[dict
         "left_out": left_out,
     }
     return record, problems
+
+
+IMPORTS_RULE = ("Changed code must import, and must not use a name or a module attribute that does not exist, "
+                "even where no test reaches it.")
+
+
+def _imports_problem(problems: list[str]) -> str:
+    """The finding first (it is what the revision table and the agent see first), then the rule."""
+    head = problems[0] if len(problems) == 1 else f"{len(problems)} problems in changed code:\n" + "\n".join(
+        f"- {p}" for p in problems[:20])
+    return f"{head}\n{IMPORTS_RULE}"
 
 
 def _checks_problem(broken: list[dict[str, Any]]) -> str:

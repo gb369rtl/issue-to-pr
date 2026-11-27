@@ -34,11 +34,23 @@ def _files(outcome: Outcome) -> str:
 
 
 def pr_title(number: int, issue_title: str) -> str:
-    return f"Fix #{number}: {issue_title[:180]}"
+    return f"Fix #{number}: {issue_title[:180]}" if number else f"Fix: {issue_title[:180]}"
 
 
-def pr_body(*, number: int, issue_title: str, outcome: Outcome, model: str, max_attempts: int) -> str:
-    """A change notice: reason, reproduced by, change, verified by, limits used."""
+def pr_body(
+    *,
+    number: int,
+    issue_title: str,
+    outcome: Outcome,
+    model: str,
+    max_attempts: int,
+    verified_in: str = "a fresh container",
+) -> str:
+    """A change notice: reason, reproduced by, change, verified by, limits used.
+
+    `verified_in` names where the verdict was replayed; the viewer's local
+    sandbox says "a fresh copy" rather than claim a container.
+    """
     check = outcome.checks[-1]
     sub = outcome.result.submission
     before = check["before"]["failed"][0] if check["before"]["failed"] else {}
@@ -56,8 +68,7 @@ def pr_body(*, number: int, issue_title: str, outcome: Outcome, model: str, max_
             "> [!NOTE]",
             "> Opened as a draft by issue-to-pr. A person reviews and merges.",
             "",
-            f"Fixes #{number}.",
-            "",
+            *([f"Fixes #{number}.", ""] if number else []),
             f"**Reason for change:** {issue_title[:200]}",
             "",
             f"**Reproduced by:** `{check['reproducing_test']}` failed before the change with "
@@ -69,7 +80,7 @@ def pr_body(*, number: int, issue_title: str, outcome: Outcome, model: str, max_
             "",
             *files,
             "",
-            f"**Verified by:** a fresh container built from base commit `{outcome.base_commit[:12]}`. "
+            f"**Verified by:** {verified_in} built from base commit `{outcome.base_commit[:12]}`. "
             f"The reproducing test passes after the change; {suite}.",
             "",
             f"**Limits used:** attempt {outcome.result.attempts} of {max_attempts} · "
@@ -84,7 +95,9 @@ def pr_body(*, number: int, issue_title: str, outcome: Outcome, model: str, max_
     )
 
 
-def failure_comment(*, outcome: Outcome, model: str, label: str) -> str:
+def failure_comment(*, outcome: Outcome, model: str, label: str | None) -> str:
+    """What the issue is told when there is no verified fix. With no label (a run started
+    from the viewer), the sentence about removing it is left out."""
     r = outcome.result
     if outcome.setup_error:
         detail = "The repository's dependencies failed to install, so the agent was not started."
@@ -104,7 +117,7 @@ def failure_comment(*, outcome: Outcome, model: str, label: str) -> str:
     ]
     if tried:
         parts += ["", "What the agent last tried, written by the model:", "", quoted(tried)]
-    parts += ["", f"No pull request was opened. The `{label}` label has been removed."]
+    parts += ["", "No pull request was opened." + (f" The `{label}` label has been removed." if label else "")]
     return "\n".join(parts)
 
 

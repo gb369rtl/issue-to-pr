@@ -1,0 +1,36 @@
+{
+    "total_instances": 5,
+    "submitted_instances": 5,
+    "completed_instances": 5,
+    "resolved_instances": 2,
+    "unresolved_instances": 3,
+    "empty_patch_instances": 0,
+    "error_instances": 0,
+    "completed_ids": [
+        "cs-si__eodag-2176",
+        "geopython__pygeoapi-2338",
+        "graphistry__pygraphistry-1277",
+        "huggingface__huggingface_hub-4056",
+        "sigma67__ytmusicapi-909_interface"
+    ],
+    "incomplete_ids": [],
+    "empty_patch_ids": [],
+    "submitted_ids": [
+        "cs-si__eodag-2176",
+        "geopython__pygeoapi-2338",
+        "graphistry__pygraphistry-1277",
+        "huggingface__huggingface_hub-4056",
+        "sigma67__ytmusicapi-909_interface"
+    ],
+    "resolved_ids": [
+        "geopython__pygeoapi-2338",
+        "graphistry__pygraphistry-1277"
+    ],
+    "unresolved_ids": [
+        "cs-si__eodag-2176",
+        "huggingface__huggingface_hub-4056",
+        "sigma67__ytmusicapi-909_interface"
+    ],
+    "error_ids": [],
+    "schema_version": 2
+}

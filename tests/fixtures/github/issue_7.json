@@ -1,0 +1,28 @@
+{
+  "url": "https://api.github.com/repos/geetam-test/durations/issues/7",
+  "html_url": "https://github.com/geetam-test/durations/issues/7",
+  "id": 6219936503,
+  "number": 7,
+  "title": "format_duration drops the seconds when there are also minutes",
+  "user": {
+    "login": "author-1",
+    "id": 1000,
+    "type": "User",
+    "site_admin": false
+  },
+  "labels": [
+    {
+      "name": "bug"
+    }
+  ],
+  "state": "open",
+  "locked": false,
+  "assignee": null,
+  "assignees": [],
+  "comments": 9,
+  "created_at": "2026-11-05T08:54:03Z",
+  "updated_at": "2026-11-08T23:16:42Z",
+  "closed_at": null,
+  "author_association": "NONE",
+  "body": "format_duration(90) returns '1m'. I expected '1m30s'."
+}

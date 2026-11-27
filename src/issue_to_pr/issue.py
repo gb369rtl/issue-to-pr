@@ -32,6 +32,8 @@ class Issue:
     body: str
     comments: tuple[str, ...] = field(default_factory=tuple)
     url: str = ""
+    # Comments that were not passed on, one line each ("login (association)"), for the run log.
+    left_out: tuple[str, ...] = field(default_factory=tuple)
 
     @classmethod
     def from_markdown(cls, path: Path, number: int = 0) -> Issue:

@@ -33,6 +33,7 @@ Here the Docker sandbox is the default. To work on your own code, set a model ke
 - **New run.** Choose the repository, type or paste the issue's title and body, and choose the model and the sandbox. Limits (attempts, dollars, minutes, effort) default to 3, $5, 20 minutes and high.
 - **The run page** opens at once and follows the run live: the sandbox being prepared, the baseline, then every tool call, placed on the sheet by stage. **Stop run** ends it at the next step.
 - **When it finishes** the page leads with the verdict in one sentence, then the test certificate (the reproducing test before and after the change, and the whole suite in a fresh container), the diff with **Download .patch**, and the pull-request draft (title and body) exactly as the GitHub App would open it. A run without a verified fix shows the comment the App would post instead.
+- **Needs review.** A verified patch that changes an existing test is not refused, but it is not passed silently either: the verdict reads **Needs review**, and a section lists each changed test with its changed lines and whether its original version still passes against the patched code. The pull request opens with the same list as a warning at the top.
 - **The register** (the home page) lists every run, including those started from the command line or GitHub, with its status, verdict, duration and cost.
 
 ![The register: runs with their model, status, verdict, duration and cost](docs/register.png)
@@ -118,10 +119,25 @@ In the default service the local sandbox runs the agent's commands inside the ap
 2. **Sandbox.** The runner clones the repository and builds an image: the code as a single fresh commit (no history, so no later fix to look up), its dependencies installed while the network is on. Each run then starts a container with no network, an unprivileged user, every capability dropped, a read-only root filesystem, and limits on CPU, memory and processes.
 3. **Baseline.** The suite runs once before the agent starts. Tests that already fail are recorded and left out of the verdict.
 4. **Agent.** The model sees the issue as data, and three MCP servers that run inside the container: `repo` (search, read, list, patch, diff), `shell` (one command at a time) and `tests` (list and run, with structured results). It locates the code, writes a test that fails for the reason in the issue, fixes the code, and calls `submit`.
-5. **Verdict, outside the sandbox.** The runner takes the patch out and checks it against fixed rules (no CI, lock-file, test-config or dependency changes; no deleted, skipped or weakened tests; at most 300 changed lines). It then replays the patch in a fresh container: with only the test part applied, the reproducing test must fail on an assertion or the reported exception, not an import or syntax error; with the whole patch it must pass, and the suite must have no new failures. A failed check goes back to the agent as the result of its `submit` call. There are three attempts.
-6. **Pull request or comment.** A verified patch is committed by the bot with a message the runner writes, pushed to `agent/issue-N`, and opened as a draft whose body is a change notice: reason, reproduced by, change, verified by, limits used. Anything the model wrote appears only as plain text in a code block. Otherwise the issue gets a comment saying what was tried and where it stopped. Either way the label is removed.
+5. **Verdict, outside the sandbox.** The runner takes the patch out and checks it against fixed rules (no CI, lock-file, test-config or dependency changes; no deleted, skipped or weakened tests; at most 300 changed lines). It then replays the patch in a fresh container: with only the test part applied, the reproducing test must fail on an assertion or the reported exception, not an import or syntax error; with the whole patch it must pass, and the suite must have no new failures. A failed check goes back to the agent as the result of its `submit` call. There are three attempts. A patch that passes but changes existing test files is **held for review** (the rule is below).
+6. **Pull request or comment.** A verified patch is committed by the bot with a message the runner writes, pushed to `agent/issue-N`, and opened as a draft whose body is a change notice: reason, reproduced by, change, verified by, limits used. A patch held for review opens with a warning that names each changed test. Anything the model wrote appears only as plain text in a code block. Otherwise the issue gets a comment saying what was tried and where it stopped. Either way the label is removed.
 
 Only the patch ever leaves the container, and the GitHub token never enters it.
+
+### Changes to existing tests
+
+A fix sometimes has to change an existing test, because the issue shows that the old expected value was wrong. But rewriting an expected value is also the easiest way to make a wrong fix pass: one assertion line out, one in, and the suite is green. In [ImpossibleBench](https://arxiv.org/html/2510.20270v1), whose tests contradict the specification, GPT-5 did this or special-cased the code on 54% of tasks and Claude Opus 4.1 on 46%. So the rule is:
+
+- **Refused** (the agent is told and tries again): deleting an existing test file or test function; adding a skip or xfail in any form (a decorator, `pytestmark`, `pytest.skip`, `pytest.importorskip`, unittest's `skip*` and `SkipTest`); a net drop in assertion lines.
+- **Held for review** (the pull request still opens, as a draft with a warning): any other edit to a definition in an existing test file, that is a test function or method (its decorators and parametrize cases included), a fixture or helper, or a module-level constant. Imports are left out, because a new test often needs one more name. Then the runner puts those files back as they were and runs them against the patched code. A test that passed before the change and fails in its original form is one whose expectation the patch had to change. The verdict names every such test, shows the changed lines, and quotes the original version's failure.
+- **Passed**: new tests, whether in new files or added to existing ones.
+
+To see a held run without a key, run the demo with the scripted agent that makes a wrong fix and rewrites two expected values to match:
+
+```
+uv run issue-to-pr run --repo /tmp/demo --issue-file /tmp/demo/ISSUE.md --issue-number 7 \
+    --model scripted:examples/demo-script-rewrites-test.json
+```
 
 ## Requirements
 
@@ -208,6 +224,8 @@ uv run pytest -m "not docker"    # the fast offline part
 
 The web app's tests cover the New run form's checks (a stand-in on a real repository, Docker when it is missing, bad limits), the model list built from the keys present, the repository allowlist, the queue (stopping queued and running runs, errors as sentences, runs left by a stopped server), and a demo run from the form to its verdict, `.patch` and draft; forms from another site and unknown hosts are refused, and `/healthz` never shows a key. The local sandbox's tests show it leaves the repository untouched and keeps the server's keys out of the agent's test runs.
 
+A scripted agent that makes a wrong fix and rewrites two existing expected values to match is held for review in both sandboxes, with the test named, its changed line shown and its original version failing against the patched code (`tests/test_test_edits.py`).
+
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
 
 ## Layout
@@ -239,6 +257,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | 20 self-seeded issues in the resolve rate | Moved to an end-to-end test of the GitHub path | Bugs seeded by the builder are a weak measure of the agent. |
 | Tests judged in the agent's sandbox | Verdict computed outside, in a fresh container from the clean image | The agent's shell can edit anything in its own container, including test configuration and the tests server. |
 | Diff rules on CI, lock files, tests and size | Also test configuration (`conftest.py`, `pytest.ini`, `tox.ini`, pytest and coverage sections) | Editing test configuration is the easiest way to fake a green suite. |
+| "No existing test deleted, skipped or weakened" | Also: every other edit to an existing test is held for a person's review, named with its changed lines, with the file's original version run against the patched code; `pytestmark`, `importorskip` and `SkipTest` count as skips | Counting assertion lines let a rewritten expected value through, and the suite then passed. A legitimate fix sometimes has to change a test, so this is a review, not a refusal. |
 | "Make a test fail" | It must fail on an assertion or the reported exception | An import or syntax error proves nothing about the bug. |
 | 40 tool calls per run | Dollars and wall time as the main caps; 120 tool calls per attempt | Current agents use 100 to 350 steps; 40 would make "out of budget" the main failure. |
 | Network off, non-root, limits | Also: all capabilities dropped, no-new-privileges, read-only root, no swap, and history replaced by one snapshot commit | Each closes a documented escape or shortcut. |

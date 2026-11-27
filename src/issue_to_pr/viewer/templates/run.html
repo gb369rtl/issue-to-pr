@@ -31,6 +31,34 @@
     </div>
     {% endif %}
 
+    {% if review %}
+    <section aria-labelledby="h-review" class="review">
+      <h2 id="h-review">Existing tests changed</h2>
+      <p class="lede">A fix sometimes has to change an existing test, so this is not refused. But a rewritten expectation is also how a wrong fix gets a green suite, so the runner shows each change and ran each file's original version against the patched code. Decide for each one whether the old expectation or the fix is wrong.</p>
+      <table class="review-table">
+        <thead><tr><th>Test</th><th>Edited</th><th>Original version, against the patched code</th></tr></thead>
+        <tbody>
+          {% for item in review %}
+          <tr>
+            <td class="mono">{{ item.test }}{% if item.kind == "helper" %} <span class="hint-inline">(helper)</span>{% endif %}</td>
+            <td>{{ "yes" if item.edited else "no" }}</td>
+            <td>{% if item.original == "passes" %}<span class="mark-pass">✓ passes</span>{% else %}<span class="mark-fail">✕ {{ item.original }}</span>{% if item.cases > 1 %} in {{ item.cases }} cases{% endif %}{% if item.failure %}<span class="failure mono">{{ item.failure }}</span>{% endif %}{% endif %}</td>
+          </tr>
+          {% if item.lines %}
+          <tr class="review-lines">
+            <td colspan="3">
+              <div class="diff"><table>
+                {% for l in item.lines %}<tr class="{{ l.kind }}"><td class="sign">{{ l.sign }}</td><td>{{ l.text }}</td></tr>{% endfor %}
+              </table></div>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endif %}
+
     {% if setup_log %}
     <section aria-labelledby="h-setup">
       <h2 id="h-setup">Install log</h2>

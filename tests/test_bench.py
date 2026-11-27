@@ -131,3 +131,18 @@ def test_a_task_runs_from_a_prebuilt_image_and_yields_a_prediction(tmp_path):
     # The agent saw one commit: the task image's later history was dropped.
     history = json.loads(llm.requests[1].messages[-1].results[0].content)
     assert history["stdout"].strip() == "1"
+
+
+def test_report_splits_verified_patches_by_whether_they_were_held_for_review():
+    held = record("t2", verified=True)
+    held.needs_review, held.tests_changed = True, ["tests/test_w.py::test_ok"]
+    records = [record("t1", verified=True), held, record("t3", verified=True)]
+    grade = GradeReport(resolved={"t1"}, unresolved={"t2", "t3"}, errors=set(), empty=set())
+    summary = summarize(records, grade)
+    rows = summary.rows
+    assert rows["verified_held_for_review"] == 1 and rows["held_for_review_but_wrong"] == 1
+    assert rows["not_held_but_wrong"] == 1
+    assert "| Verified but held for review (existing tests changed) | 1, of which 1 failed the hidden tests |" in summary.markdown
+    # Records written before the flag existed still load.
+    old = {k: v for k, v in record("t9", verified=True).__dict__.items() if k not in ("needs_review", "tests_changed")}
+    assert TaskRecord(**old).needs_review is False

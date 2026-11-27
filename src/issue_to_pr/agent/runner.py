@@ -20,6 +20,7 @@ from mcp import Client
 from ..errors import technical
 from ..issue import Issue
 from ..llm import LLM, ToolResult, ToolResultsMessage, ToolSpec, Usage, UserMessage
+from ..review import describe as describe_review
 from ..store import RunStore
 from .launch import SERVERS, Launcher
 from .prompts import CONTROL_TOOLS, SYSTEM
@@ -268,18 +269,26 @@ async def run_issue(
                         )
                         t0 = time.perf_counter()
                         verdict = await verify(submission, clients)
+                        review = verdict.details.get("review") or []
+                        if not verdict.passed:
+                            summary = verdict.problem[:200]
+                        else:
+                            summary = ("passed; needs review: " + describe_review(review))[:200] if review else "passed"
                         step(
                             "verify",
                             "submit",
                             arguments=control.arguments,
                             result=json.dumps({"passed": verdict.passed, "problem": verdict.problem, "details": verdict.details}),
-                            summary="passed" if verdict.passed else verdict.problem[:200],
+                            summary=summary,
                             is_error=not verdict.passed,
                             ms=(time.perf_counter() - t0) * 1000,
                         )
                         if verdict.passed:
                             status, reason = "resolved", ""
-                            results.append(ToolResult(control.id, control.name, "Verified by the runner. Done."))
+                            done_text = "Verified by the runner. Done."
+                            if review:
+                                done_text += f" {describe_review(review)} A person will review those changes before merging."
+                            results.append(ToolResult(control.id, control.name, done_text))
                             finished = True
                         elif attempt >= budget.max_attempts:
                             status, reason = "failed", verdict.problem

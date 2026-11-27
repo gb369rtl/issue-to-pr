@@ -23,6 +23,7 @@ from ..agent.runner import Budget
 from ..issue import Issue
 from ..llm import LLM, make_llm
 from ..orchestrate import solve_issue
+from ..review import describe
 from ..store import RunStore
 from .api import GitHub, new_client
 from .text import failure_comment, pr_body, pr_title
@@ -130,8 +131,12 @@ def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
                     body=pr_body(number=job.number, issue_title=issue.title, outcome=outcome, model=model, max_attempts=cfg.budget.max_attempts),
                 )
                 RunStore(cfg.db).finish_run(outcome.result.run_id, pr_url=pr.get("html_url"), status="resolved")
-                gh.comment(job.number, f"Opened draft pull request {pr.get('html_url')} with a verified fix.")
-                result = {"status": "pull_request", "url": pr.get("html_url"), "run_id": outcome.result.run_id}
+                note = f"Opened draft pull request {pr.get('html_url')} with a verified fix."
+                if outcome.review:
+                    note += f" It needs a careful review before merging. {describe(outcome.review)}"
+                gh.comment(job.number, note)
+                result = {"status": "pull_request", "url": pr.get("html_url"), "run_id": outcome.result.run_id,
+                          "needs_review": bool(outcome.review)}
             else:
                 gh.comment(job.number, failure_comment(outcome=outcome, model=model, label=cfg.label))
                 result = {"status": "commented", "outcome": outcome.result.status, "run_id": outcome.result.run_id}

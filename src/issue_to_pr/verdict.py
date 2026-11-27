@@ -10,6 +10,10 @@ replays it in a fresh container from the clean image:
 2. With the whole patch applied, the reproducing test must pass.
 3. The whole suite must have no failures beyond the baseline taken before the
    agent started. A failure that passes on a re-run is reported as flaky.
+4. If the patch changes existing test files, the verdict passes but needs a
+   person's review: every edited test is named with its changed lines, and the
+   files' original versions are run against the patched code, so a test whose
+   expectation the patch rewrote shows up as failing (see review.py).
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from typing import Any
 
 from .agent.runner import Submission, Verdict
 from .mcp_servers.testrunner import TestRunResult
+from .review import TestChange, edited_definitions, existing_test_files, merge
 from .rules import check_patch, split_patch
 from .sandbox.docker import DockerSandbox
 
@@ -84,6 +89,8 @@ class ExternalVerifier:
         box = self.sandbox.fresh()
         box.start()
         try:
+            existing = existing_test_files(patch)
+            originals = {path: box.read_text(path) for path in existing}
             if box.apply_patch(tests_part).returncode != 0:
                 return Verdict(False, "The test changes do not apply to a clean checkout.", {"stage": "apply"})
             before = box.run_tests([repro]) if repro else box.run_tests([])
@@ -124,9 +131,34 @@ class ExternalVerifier:
             }
             if new_failures or new_errors:
                 return Verdict(False, "The fix breaks other tests: " + ", ".join((new_failures + new_errors)[:20]), details)
+            details["review"] = [item.to_json() for item in self._review(box, existing, originals)]
             return Verdict(True, "", details)
         finally:
             box.stop()
+
+    def _review(self, box: DockerSandbox, existing: list[str], originals: dict[str, str | None]) -> list[TestChange]:
+        """Name every edit to an existing test, then run the original test files against the patched code."""
+        if not existing:
+            return []
+        edits: list[TestChange] = []
+        for path in existing:
+            old, new = originals.get(path), box.read_text(path)
+            if old is not None and new is not None:
+                edits += edited_definitions(path, old, new)
+        box.restore(existing)
+        original = box.run_tests(existing)
+        failing = sorted({f.nodeid for f in original.failed} - self.baseline.failing)
+        if failing:
+            rerun = box.run_tests(failing)
+            failing = [n for n in failing if n not in set(rerun.passed)]
+        messages = {f.nodeid: f.message or f.exception or "" for f in original.failed}
+        failures = [{"nodeid": n, "path": n.split("::", 1)[0], "message": messages.get(n, "")} for n in failing]
+        uncollectable = {
+            e.nodeid.split("::", 1)[0]: e.message or e.exception or "collection error"
+            for e in original.collection_errors
+            if e.nodeid not in self.baseline.collection_errors
+        }
+        return merge(edits, failures, uncollectable)
 
 
 def _reproduction_problem(run: TestRunResult, repro: str) -> str | None:

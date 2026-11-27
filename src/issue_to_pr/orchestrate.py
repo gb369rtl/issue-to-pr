@@ -41,6 +41,11 @@ class Outcome:
         """Only a run the outside verifier passed, with a non-empty patch, may become a pull request."""
         return self.result.status == "resolved" and bool(self.patch.strip()) and bool(self.checks) and self.checks[-1]["passed"]
 
+    @property
+    def review(self) -> list[dict[str, Any]]:
+        """Existing tests the verified patch changes: the pull request opens, but a person must check these first."""
+        return list(self.checks[-1].get("review") or []) if self.ready_for_pr else []
+
 
 def _baseline_text(baseline: Baseline) -> str:
     failing = sorted(baseline.failing)

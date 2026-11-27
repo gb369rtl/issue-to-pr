@@ -1,6 +1,23 @@
 /* Blueline: a run is an engineering change, drawn as a diazo blueline print.
    One Prussian ink on blue-white stock. Red and green appear only for test state. */
 
+/* Fonts are served from here (SIL Open Font License, see fonts/OFL-*.txt): no call to a font CDN. */
+@font-face {
+  font-family: "Martian Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-stretch: 75% 112.5%;
+  font-display: swap;
+  src: url("fonts/martian-mono-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Red Hat Text";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("fonts/red-hat-text-latin.woff2") format("woff2");
+}
+
 :root {
   --sheet: #F4F7FA;
   --panel: #E6EDF4;

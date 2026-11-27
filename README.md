@@ -1,8 +1,116 @@
 # Issue to PR
 
-A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only opens a pull request when the runner itself has checked the fix in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. Every tool the agent uses is reached over MCP. A person reviews and merges.
+A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. Every tool the agent uses is reached over MCP. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
+
+![A verified run: the verdict, the six stages, the test certificate and the change](docs/run.png)
+
+<img src="docs/run-phone.png" alt="The same run on a phone" width="260"> <img src="docs/new-run.png" alt="The New run form" width="560">
 
 The design this was built from is in [DESIGN.md](DESIGN.md). Where the build departs from it, the reason is under [Departures from the design](#departures-from-the-design). Measured numbers are in [RESULTS.md](RESULTS.md).
+
+## Quick start
+
+With Docker, no key and nothing else installed:
+
+```
+docker compose up --build
+```
+
+Open http://127.0.0.1:8080/, choose **New run**, and press **Start run**. The bundled demo (a small package with a seeded bug) runs with the scripted stand-in, which replays the steps a good agent takes, so it needs no key; the MCP servers, the sandbox, the verdict and the pull-request draft are all real. The UI says plainly when the stand-in is in use. This default container has no Docker socket, so it offers only the local sandbox, labelled as isolating nothing; [Docker](#docker) explains why and how to turn on the Docker sandbox.
+
+On a workstation, with [uv](https://docs.astral.sh/uv/), git and Docker:
+
+```
+uv sync
+uv run issue-to-pr serve                                  # http://127.0.0.1:8080/
+uv run issue-to-pr serve --repos ~/code/project           # also offer your own repository
+```
+
+Here the Docker sandbox is the default. To work on your own code, set a model key (below) and pass each repository with `--repos`; the form only ever offers those, and the browser never sends a path. A run works on a copy of the repository's HEAD, so uncommitted changes are not included and the repository itself is never changed.
+
+## Using it
+
+- **New run.** Choose the repository, type or paste the issue's title and body, and choose the model and the sandbox. Limits (attempts, dollars, minutes, effort) default to 3, $5, 20 minutes and high.
+- **The run page** opens at once and follows the run live: the sandbox being prepared, the baseline, then every tool call, placed on the sheet by stage. **Stop run** ends it at the next step.
+- **When it finishes** the page leads with the verdict in one sentence, then the test certificate (the reproducing test before and after the change, and the whole suite in a fresh container), the diff with **Download .patch**, and the pull-request draft (title and body) exactly as the GitHub App would open it. A run without a verified fix shows the comment the App would post instead.
+- **The register** (the home page) lists every run, including those started from the command line or GitHub, with its status, verdict, duration and cost.
+
+![The register: runs with their model, status, verdict, duration and cost](docs/register.png)
+
+## Configuration
+
+Keys are read only from the environment, never written anywhere, and never shown: the UI and `/healthz` name the providers that have a key, nothing more. With no key, the scripted stand-in is the only model, and it only works on the bundled demo.
+
+| Variable | What it does |
+|---|---|
+| `ANTHROPIC_API_KEY` | Offers Claude Opus 5.5 (`anthropic:claude-opus-5-5`), the default model |
+| `OPENAI_API_KEY` | Offers OpenAI; type the model id in the form, or set `LLM_MODEL` |
+| `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Offers Google Gemini, the same way |
+| `OPENROUTER_API_KEY` | Offers OpenRouter, with ids such as `<vendor>/<model id>` |
+| `LLM_MODEL` | The model selected by default, as `provider:model`; also the command line's default |
+| `ISSUE_TO_PR_REPOS` | Repositories to offer, separated by `:` (the same as `--repos`) |
+| `ISSUE_TO_PR_ALLOWED_HOSTS` | Extra host names the server answers to, if you reach it by a name other than localhost |
+| `DOCKER_GID` | Compose `docker` profile only: the group that owns `/var/run/docker.sock` |
+
+`.env.example` lists them. Which model does what:
+
+| Role | Default | Other providers |
+|---|---|---|
+| The agent (locate, reproduce, fix) | Claude Opus 5.5, `anthropic:claude-opus-5-5`, effort `high` | `openai:<model id>`, `gemini:<model id>`, `openrouter:<vendor>/<model id>`: no default id is assumed for them |
+| The verdict | No model: the runner runs the tests in a fresh container | — |
+
+There is no checker or judge model, so Claude Haiku 5.5 is not used: the verdict is computed by running the tests, not by asking a model.
+
+`issue-to-pr serve` flags:
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--host` | `127.0.0.1` | Address to listen on. There is no login: keep it on localhost |
+| `--port` | `8080` | |
+| `--db` | `runs/runs.sqlite3` | The runs database. Use one `serve` per database |
+| `--repos PATH` | none | A git repository the UI may run on; repeat for several |
+| `--max-parallel` | `1` | Runs at once; later ones queue |
+| `--install-cmd` | `pip install --no-cache-dir -e .` | How `--repos` repositories are installed in the Docker image |
+| `--test-cmd` | `python -m pytest` in Docker, this Python locally | How their tests run |
+
+`issue-to-pr view` is the same command under its earlier name. `GET /healthz` returns JSON: status, version, the providers with keys, the default model, whether Docker answers and why not, the repositories on offer, and the number of active runs.
+
+### Running on a remote server
+
+The server binds to 127.0.0.1, and the container publishes its port on the host's 127.0.0.1 only. There is no login, so do not expose it publicly; reach it through SSH instead:
+
+```
+ssh -L 8080:127.0.0.1:8080 user@host
+```
+
+and open http://127.0.0.1:8080/ on your own machine. Forms carry a per-process token and must come from the same origin, and requests for any other host name are refused, so a web page you visit cannot start a run on it.
+
+## Docker
+
+The agent's sandbox is itself a Docker container, which raises the question of where the app runs. Three ways were weighed:
+
+| Option | What it gives | What it costs |
+|---|---|---|
+| The app on the workstation (`uv run issue-to-pr serve`) | The real Docker sandbox, against the host's own Docker | Python and uv on the machine |
+| The app in a container with no Docker socket (**the default compose service**) | One command, no keys, nothing on the host but Docker; the app runs as an unprivileged user with no access to the host's Docker | No Docker sandbox: the demo runs in the local sandbox, inside the app's container |
+| The app in a container with the host's Docker socket mounted (**the `docker` profile**) | The real Docker sandbox from a container | **Whoever controls the Docker socket is root on the host.** A bug in the app, or a request that reaches it, could start a privileged container and own the machine |
+
+So `docker compose up` is the safe one, and the workstation path is the primary way to use the Docker sandbox. The socket is only mounted when you ask for it by name:
+
+```
+DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose --profile docker up --build app-docker
+```
+
+That service listens on http://127.0.0.1:8081/ and keeps its runs in a separate volume. The sandbox containers it starts are the same locked-down ones as on a workstation (no network, no capabilities, read-only root); the risk is the app's own access to the socket, not the sandbox. To offer your own repositories there, mount them read-only and pass them on, for example in a `compose.override.yaml`:
+
+```yaml
+services:
+  app-docker:
+    volumes: ["/home/me/code/project:/repos/project:ro"]
+    environment: {ISSUE_TO_PR_REPOS: /repos/project}
+```
+
+In the default service the local sandbox runs the agent's commands inside the app's container, as its unprivileged user. That container has the network, and any key you passed it, so use a real model there only on issues you wrote yourself.
 
 ## How a run works
 
@@ -26,20 +134,20 @@ Only the patch ever leaves the container, and the GitHub token never enters it.
 uv sync
 ```
 
-## Try it without a key
+## From the command line, without a key
 
-`examples/demo-repo` is a small package with a seeded bug, described in its `ISSUE.md`. `examples/demo-script.json` is a scripted model that replays the steps a good agent takes. The MCP servers, the sandbox and the verdict are all real.
+The web app does this for you; here is the same demo from the command line. `examples/demo-repo` is a small package with a seeded bug, described in its `ISSUE.md`. `examples/demo-script.json` is a scripted model that replays the steps a good agent takes. The MCP servers, the sandbox and the verdict are all real.
 
 ```
 cp -r examples/demo-repo /tmp/demo && (cd /tmp/demo && git init -q && git add -A && git commit -qm init)
 uv run issue-to-pr run --repo /tmp/demo --issue-file /tmp/demo/ISSUE.md --issue-number 7 \
     --model scripted:examples/demo-script.json
-uv run issue-to-pr view        # then open http://127.0.0.1:8080/
+uv run issue-to-pr serve       # then open http://127.0.0.1:8080/ to read the run
 ```
 
-`--sandbox local` skips Docker and runs the servers as plain subprocesses. That is for development only: it isolates nothing.
+`--sandbox local` on the command line skips Docker and runs the servers as plain subprocesses in the repository itself, checking the result inside that same workspace. That is for development only: it isolates nothing, and its verdict is not independent (the viewer says so). The web app's local sandbox is stricter: the agent works on a scratch copy, and the verdict is replayed in a fresh one.
 
-## Run it with a model
+## From the command line, with a model
 
 Pass `--model provider:model`, or set `LLM_MODEL`. Keys are read only from the environment.
 
@@ -98,7 +206,9 @@ uv run pytest                    # everything; Docker tests skip if Docker is no
 uv run pytest -m "not docker"    # the fast offline part
 ```
 
-The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository.
+The web app's tests cover the New run form's checks (a stand-in on a real repository, Docker when it is missing, bad limits), the model list built from the keys present, the repository allowlist, the queue (stopping queued and running runs, errors as sentences, runs left by a stopped server), and a demo run from the form to its verdict, `.patch` and draft; forms from another site and unknown hosts are refused, and `/healthz` never shows a key. The local sandbox's tests show it leaves the repository untouched and keeps the server's keys out of the agent's test runs.
+
+The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
 
 ## Layout
 
@@ -106,13 +216,15 @@ The Docker tests prove the sandbox: the container settings, a scripted fix with 
 src/issue_to_pr/
   mcp_servers/   repo, shell and tests servers (MCP SDK v2), and the pytest result plugin
   agent/         the loop, the system prompt, the runner's submit/give_up tools, server launchers
-  sandbox/       image build (repository snapshot or benchmark task image) and the locked-down container
+  sandbox/       image build (repository snapshot or benchmark task image), the locked-down container,
+                 and the local sandbox (scratch copies, no isolation)
   rules.py       the diff rules
   verdict.py     the verdict computed in a fresh container
   orchestrate.py one issue end to end
   github/        App authentication, REST calls, webhook, worker, PR and comment text
   bench/         task fetching and sampling, runs, grading, statistics, report
-  viewer/        the run viewer
+  viewer/        the web app: New run form and run queue (service.py), routes (app.py), the change
+                 sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts
   llm/           one interface over Anthropic, OpenAI, Gemini and OpenRouter (vendored)
 ```
 
@@ -137,6 +249,10 @@ The design was reviewed against the state of the field in November 2026 before t
 | Success includes "PRs merged without changes" | Dropped | On the author's own repositories it would be self-graded. |
 | Run store keeps a result summary per step | Full arguments, results, tokens and cost per step, exportable as JSON Lines | A trajectory a reviewer can audit. |
 | — | A run viewer, drawn as an engineering change sheet | The evidence should be the first thing a reviewer sees. |
+| Starting from a label, a comment, or the command line | Also from the web app's New run form: the bundled demo, or a local repository from an allowlist given when the server starts | Requested so the main job can be done without a terminal. The browser picks from lists the server built; it never sends a path, a script or a command. |
+| One Docker container per run | Docker by default; the web app also offers a local sandbox, labelled as isolating nothing, whose agent works on a scratch copy and whose verdict is replayed in a fresh copy | The safe default container has no Docker socket, and the demo should still run there end to end. |
+| Run store: runs and steps | The run is stored from the first second, before the image builds, with its setup as steps in zone A (the issue as the model saw it, the image, the baseline) and the exact verified patch | So a run is visible while its image builds, and the trajectory holds the prompt text the model was given. |
+| Limits end a run | A person can also stop a run from the viewer; it ends as "stopped" at its next step | A run started from a browser needs a way to be called off. |
 
 ## Status
 
@@ -149,5 +265,6 @@ The design was reviewed against the state of the field in November 2026 before t
 | 5 | The GitHub App | done against a fake GitHub; the live check needs a test repository |
 | 6 | Scoring | harness done; the measured run needs API keys |
 | 7 | The run viewer | done |
+| 8 | The web app: start, follow and stop runs from the browser; Docker image | done; the main job works from the UI with the stand-in and both sandboxes |
 
 What is left needs keys or approval: the real-model runs, the benchmark and its control, and the live GitHub check. [RESULTS.md](RESULTS.md) says exactly what has and has not been measured.

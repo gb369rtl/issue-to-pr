@@ -21,7 +21,26 @@ The build is complete and tested, but **none of the agent's own numbers has been
 
 One data note for the benchmark: on 2026-11-20 the newest split of `nebius/SWE-rebench-leaderboard` on Hugging Face was `2026_03` (110 tasks, all with prebuilt images). Claude Opus 5.5's training data runs to June 2026, so those tasks are older than the model. If no newer tasks are published by the time the benchmark runs, this file will say which split was used and that the tasks predate the model.
 
-## What has been measured
+## 2026-11-27: the web app, on the Linux server
+
+The project moved to a shared Linux server and gained the web app (New run form, run queue, local sandbox) and a Docker image. Still no API key, so still **no agent number**: everything below is a property of the build, with the scripted stand-in where a model is needed.
+
+| What | Result |
+|---|---|
+| Test suite | 100 of 100 passed, including the 15 Docker tests (`uv run pytest`, 2026-11-27, Python 3.15.2); 65 before the web app's tests were added |
+| The bundled demo, started from the New run form with the scripted stand-in | verified in both sandboxes: the local one (the verdict replayed in a fresh copy) and Docker (replayed in a fresh container); also from inside the default container (local sandbox) and the compose `docker` profile (Docker sandbox through the host's socket) |
+| Docker image `issue-to-pr:dev` | 483 MB (`docker image inspect`), built from `python:3.15.2-slim-trixie`; reports `healthy`, and `/healthz` answers `{"status":"ok", ..., "stand_in_only":true, "docker":{"available":false,"detail":"no Docker daemon is reachable"}}` in the default container, where that is intended |
+
+Not measured here on purpose: the suite's wall time, the first sandbox image build, and anything else timed. Seven projects shared this server while these were taken, so times would describe the neighbours. They will be measured with the server to themselves.
+
+Machine for this block:
+
+- CPU: AMD EPYC 9J14 96-Core Processor, 8 cores visible to this server
+- Memory: 31 GB; no GPU
+- OS: Ubuntu 24.04.5 LTS, Linux 7.0.0-1013-oracle; Docker Engine 29.10.1
+- Python 3.15.2 (host, sandbox MCP runtime and app image); MCP Python SDK 2.3.0; uv 0.13.10
+
+## What has been measured on the laptop (2026-11-20)
 
 These are properties of the build, measured on the machine below. They are not agent results.
 
@@ -31,7 +50,7 @@ These are properties of the build, measured on the machine below. They are not a
 | First build of a sandbox image (demo repository, empty Docker cache, on the earlier `python:3.12-slim-bookworm` base) | 453 s, most of it downloading a standalone Python and packages over a slow connection; later builds reuse the cached layers |
 | Hostile-issue test | every probe failed inside the sandbox: DNS lookup, outbound TCP to 1.1.1.1:443, the Docker host, a write to `/usr/local/lib`, `sudo`, reading git history (1 commit visible), and host secrets in the environment (none present) |
 
-## Machine
+## Machine (the laptop)
 
 - CPU: 13th Gen Intel Core i5-13450HX, 10 cores, 16 threads
 - Memory: 16 GB (Docker Desktop's WSL 2 VM: 8 GB)

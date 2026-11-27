@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from mcp import StdioServerParameters
 
@@ -64,13 +65,30 @@ def _docker(*args: str, timeout: float = 600, check: bool = True, input: str | N
 
 
 def docker_available() -> bool:
+    return docker_status()[0]
+
+
+def docker_status() -> tuple[bool, str]:
+    """Whether the Docker daemon answers, and a short phrase saying which version, or why not."""
     try:
-        return _docker("info", "--format", "{{.ServerVersion}}", timeout=20, check=False).returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+        done = _docker("info", "--format", "{{.ServerVersion}}", timeout=20, check=False)
+    except FileNotFoundError:
+        return False, "the docker command is not installed here"
+    except subprocess.TimeoutExpired:
+        return False, "the Docker daemon did not answer within 20 seconds"
+    if done.returncode == 0 and done.stdout.strip():
+        return True, f"Docker Engine {done.stdout.strip()}"
+    lines = [ln.strip() for ln in done.stderr.splitlines() if ln.strip()]
+    text = lines[-1] if lines else "docker info failed"
+    low = text.lower()
+    if "permission denied" in low:
+        return False, "permission denied on the Docker socket"
+    if "cannot connect" in low or "is the docker daemon running" in low or "no such file" in low:
+        return False, "no Docker daemon is reachable"
+    return False, text[:200]
 
 
-def _snapshot(repo: Path, target: Path) -> str:
+def snapshot(repo: Path, target: Path) -> str:
     """Copy the files git tracks at HEAD (no history, no untracked files). Returns the HEAD commit."""
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
     # autocrlf off: the snapshot gets the committed bytes (LF), not this machine's checkout form.
@@ -109,6 +127,9 @@ class DockerSandbox:
     # Set for benchmark tasks: start from the task's prebuilt image (repository
     # and environment already inside) instead of building from `repo`.
     task_image: str | None = None
+    # Set by build(): true when an image built earlier for the same content was reused.
+    reused: bool = False
+    kind: ClassVar[str] = "docker"
 
     def build(self, timeout: float = 1800) -> str:
         """Build (or reuse) the image for this repository at HEAD. The network is on here only."""
@@ -116,7 +137,7 @@ class DockerSandbox:
             return self._build_from_task_image(timeout)
         with tempfile.TemporaryDirectory(prefix="itp-build-") as tmp:
             ctx = Path(tmp)
-            self.base_commit = _snapshot(self.repo, ctx / "repo")
+            self.base_commit = snapshot(self.repo, ctx / "repo")
             _mcp_sources(ctx / "mcp")
             shutil.copyfile(DOCKERFILE, ctx / "Dockerfile")
             # Keyed on the content (tree hash), so identical code reuses one image.
@@ -129,6 +150,7 @@ class DockerSandbox:
             ).hexdigest()[:12]
             self.image = f"itp-{_slug(self.name)}:{key}"
             if _docker("image", "inspect", self.image, check=False).returncode == 0:
+                self.reused = True
                 return self.image
             done = _docker(
                 "build",
@@ -157,7 +179,8 @@ class DockerSandbox:
                 "|".join([self.task_image, self.workdir, INSTANCE_DOCKERFILE.read_text(encoding="utf-8"), servers]).encode()
             ).hexdigest()[:12]
             self.image = f"itp-task-{_slug(self.name)}:{key}"
-            if _docker("image", "inspect", self.image, check=False).returncode != 0:
+            self.reused = _docker("image", "inspect", self.image, check=False).returncode == 0
+            if not self.reused:
                 done = _docker(
                     "build", "--tag", self.image,
                     "--build-arg", f"TASK_IMAGE={self.task_image}",

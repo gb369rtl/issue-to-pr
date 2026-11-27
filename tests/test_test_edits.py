@@ -82,7 +82,8 @@ def test_a_rewritten_expectation_is_held_for_review(tmp_path):
     outcome, store = solve(tmp_path, scripted())
     check_held_for_review(outcome)
     [verify] = [s for s in store.steps(outcome.result.run_id) if s["kind"] == "verify"]
-    assert verify["summary"].startswith("passed; needs review: The patch changes 1 existing test, and 1 of them fails")
+    assert verify["summary"] == ("passed; needs review: The patch changes 1 existing test, and its original version "
+                                 "fails against the patched code, so the patch changed what it checks.")
 
 
 def test_an_honest_fix_needs_no_review(tmp_path):

@@ -59,6 +59,7 @@ class Revision:
     passed: bool | None
     tool_calls: int
     cost: float | None
+    review: bool = False  # verified, but it changes existing tests
 
 
 @dataclass
@@ -378,9 +379,11 @@ def _revisions(steps: list[dict[str, Any]], started: float) -> list[Revision]:
         mine = [s for s in steps if s["attempt"] == a]
         verify = [s for s in mine if s["kind"] == "verify"]
         control = [s for s in mine if s["kind"] == "control"]
+        review = False
         if verify:
             v = json.loads(verify[-1]["result"])
             result, passed = ("verified" if v["passed"] else v["problem"][:90]), v["passed"]
+            review = bool(v["passed"] and (v.get("details") or {}).get("review"))
         elif control:
             result, passed = "gave up", False
         else:
@@ -394,6 +397,7 @@ def _revisions(steps: list[dict[str, Any]], started: float) -> list[Revision]:
                 passed=passed,
                 tool_calls=sum(1 for s in mine if s["kind"] == "tool"),
                 cost=None if any(c is None for c in costs) else round(sum(costs), 4),
+                review=review,
             )
         )
     return out

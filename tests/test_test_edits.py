@@ -143,5 +143,6 @@ def test_the_run_page_and_the_register_say_needs_review(tmp_path):
     assert 'class="verdict review"' in page and ">Needs review<" in page
     assert "Existing tests changed" in page and FORMAT in page and "✕ fails</span> in 2 cases" in page
     assert "[!WARNING]" in page  # the pull-request draft carries the same warning
+    assert '<span class="mark-review">△ needs review</span>' in page  # the revision table, too
     register = client.get("/").text
     assert "△ needs review" in register and 'verdict-review' in register

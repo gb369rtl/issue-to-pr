@@ -99,6 +99,9 @@ def pr_body(
         suite += f" ({len(already)} already failing before this change, left out of the verdict)"
     if check.get("flaky"):
         suite += f"; flaky on re-run: {', '.join(f'`{t}`' for t in check['flaky'])}"
+    imports = check.get("imports") or {}
+    if imports.get("files") and not imports.get("problems"):
+        suite += "; every changed source file compiles and imports, with no unknown name or module attribute on an added line"
     passed_checks = [c["name"] for c in check.get("checks") or [] if c.get("after") == "passed"]
     left_out = [c["name"] for c in check.get("checks") or [] if c.get("before") == "failed"]
     if passed_checks:

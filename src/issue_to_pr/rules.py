@@ -184,3 +184,38 @@ def split_patch(patch: str) -> tuple[str, str]:
         path = m.group(2) if m else ""
         (tests if is_test_file(path) else source).append(chunk)
     return "".join(tests), "".join(source)
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def added_lines(patch: str) -> dict[str, list[int]]:
+    """For each file the patch adds lines to, those lines' numbers in the new file."""
+    out: dict[str, list[int]] = {}
+    path: str | None = None
+    old_left = new_left = 0
+    line_no = 0
+    for line in patch.splitlines():
+        if old_left > 0 or new_left > 0:
+            # Inside a hunk: count lines so that a removed "-- x" is never taken for a header.
+            if line.startswith("+"):
+                if path is not None:
+                    out.setdefault(path, []).append(line_no)
+                line_no += 1
+                new_left -= 1
+            elif line.startswith("-"):
+                old_left -= 1
+            elif line.startswith("\\"):
+                continue
+            else:
+                line_no += 1
+                old_left -= 1
+                new_left -= 1
+            continue
+        if line.startswith("+++ "):
+            path = _strip_prefix(line[4:])
+        elif m := _HUNK.match(line):
+            old_left = int(m.group(2) if m.group(2) is not None else 1)
+            new_left = int(m.group(4) if m.group(4) is not None else 1)
+            line_no = int(m.group(3))
+    return out

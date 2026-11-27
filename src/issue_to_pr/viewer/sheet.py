@@ -449,7 +449,23 @@ def _certificate(details: dict[str, Any]) -> dict[str, Any]:
         "baseline_failing": details.get("baseline_failing") or [],
         "flaky": details.get("flaky") or [],
         "checks": details.get("checks") or [],
+        "imports": _imports_row(details.get("imports")),
     }
+
+
+def _imports_row(imports: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The certificate's line for the import check: how many changed files compile and import, or what went wrong."""
+    if not imports:
+        return None
+    if imports.get("error"):
+        return {"state": "none", "text": "could not run: " + imports["error"]}
+    if imports.get("problems"):
+        return {"state": "fail", "text": "✕ " + imports["problems"][0] + (f" (+{len(imports['problems']) - 1} more)" if len(imports["problems"]) > 1 else "")}
+    n = len(imports.get("files") or [])
+    text = f"✓ {n} file{'s compile and import' if n != 1 else ' compiles and imports'}, no unknown names"
+    if imports.get("left_out"):
+        text += f"; {len(imports['left_out'])} did not import before either"
+    return {"state": "pass", "text": text}
 
 
 def parse_diff(diff: str) -> list[DiffLine]:
@@ -536,6 +552,7 @@ SHORT_PROBLEMS = [
     ("still fails after the fix", "test still fails"),
     ("breaks other tests", "new test failures"),
     ("The repository's check", "a repository check fails"),
+    ("Changed code does not import", "unknown name or import error"),
     ("does not pass", "test does not pass"),
 ]
 

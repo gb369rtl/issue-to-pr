@@ -110,6 +110,13 @@
             <td>{% if certificate.new_failures %}<span class="mark-fail">✕ {{ certificate.new_failures | length }} new failure(s)</span>{% else %}<span class="mark-pass">✓ {{ certificate.suite_passed }} passed, none new</span>{% endif %}</td>
           </tr>
           {% endif %}
+          {% if certificate.imports %}
+          <tr>
+            <td>Changed source files: compile, import, names on added lines</td>
+            <td>—</td>
+            <td>{% if certificate.imports.state == "pass" %}<span class="mark-pass">{{ certificate.imports.text }}</span>{% elif certificate.imports.state == "fail" %}<span class="mark-fail">{{ certificate.imports.text }}</span>{% else %}{{ certificate.imports.text }}{% endif %}</td>
+          </tr>
+          {% endif %}
           {% for c in certificate.checks %}
           <tr>
             <td>Check <span class="mono">{{ c.name }}</span><span class="hint-inline"> · {{ c.command }}</span></td>

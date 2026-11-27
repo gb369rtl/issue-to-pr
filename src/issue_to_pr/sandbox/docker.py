@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,7 +15,8 @@ from typing import ClassVar
 
 from mcp import StdioServerParameters
 
-from ..mcp_servers.testrunner import TestRunResult
+from ..mcp_servers.import_check import MARK as IMPORT_CHECK_MARK
+from ..mcp_servers.testrunner import TestRunResult, split_command
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 DOCKERFILE = Path(__file__).with_name("Dockerfile")
@@ -26,6 +28,26 @@ WORKDIR = "/workspace"
 
 class SandboxError(RuntimeError):
     pass
+
+
+def python_of(test_cmd: str) -> str:
+    """The interpreter the repository's tests run with: the test command's first word if it is a Python, else `python`."""
+    try:
+        first = split_command(test_cmd)[0]
+    except (ValueError, IndexError):
+        return "python"
+    return first if re.search(r"python[\d.]*(\.exe)?$", first.replace("\\", "/").rsplit("/", 1)[-1]) else "python"
+
+
+def import_report(stdout: str, stderr: str) -> dict:
+    """The import check's report from its output, or {"error": ...} if it did not report."""
+    lines = [line for line in stdout.splitlines() if line.startswith(IMPORT_CHECK_MARK)]
+    if not lines:
+        return {"error": "the import check did not report: " + (stderr.strip()[-500:] or "no output")}
+    try:
+        return json.loads(lines[-1][len(IMPORT_CHECK_MARK):])
+    except json.JSONDecodeError as exc:
+        return {"error": f"the import check's report could not be read ({exc})"}
 
 
 class DependencyInstallError(SandboxError):
@@ -273,6 +295,19 @@ class DockerSandbox:
             timeout=timeout + 60, check=False,
         )
         return done.returncode, done.stdout + done.stderr, done.returncode in (124, 137)
+
+    def run_import_check(self, files: list[dict], timeout: float = 180) -> dict:
+        """Compile and import changed files with the repository's Python (see mcp_servers/import_check.py)."""
+        spec = json.dumps({"root": self.workdir, "files": files})
+        script = f"{MCP_LIB}/issue_to_pr/mcp_servers/import_check.py"
+        done = _docker(
+            "exec", "-i", "-w", self.workdir, "--env", "PYTHONDONTWRITEBYTECODE=1", self.container,
+            "timeout", "--kill-after=5", str(int(timeout)), python_of(self.test_cmd), script,
+            input=spec, timeout=timeout + 30, check=False,
+        )
+        if done.returncode in (124, 137):
+            return {"error": f"the import check did not finish within {timeout:.0f} s"}
+        return import_report(done.stdout, done.stderr)
 
     def read_text(self, path: str) -> str | None:
         """A file in the workspace as text, or None if it is not there (runner use)."""

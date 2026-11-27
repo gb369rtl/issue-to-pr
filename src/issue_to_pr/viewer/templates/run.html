@@ -158,7 +158,7 @@
       </div>
       <details class="detail"><summary>Markdown source</summary><pre class="md-source">{{ draft.body }}</pre></details>
       {% elif draft.kind == "comment" %}
-      <p class="lede">There is no verified fix, so the GitHub App would post this on the issue instead of opening a pull request.</p>
+      <p class="lede">{{ draft.note or "There is no verified fix, so the GitHub App would post this on the issue instead of opening a pull request." }}</p>
       <div class="draft"><div class="draft-body md">{{ draft_html }}</div></div>
       <details class="detail"><summary>Markdown source</summary><pre class="md-source">{{ draft.body }}</pre></details>
       {% else %}

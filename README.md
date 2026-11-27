@@ -116,6 +116,7 @@ In the default service the local sandbox runs the agent's commands inside the ap
 ## How a run works
 
 1. **Trigger.** The `agent:fix` label on an issue, or a `/agent fix` comment from someone with write access. The webhook checks GitHub's signature, answers at once, and queues the work.
+   **Is someone already on it?** Before anything is cloned, the runner reads the issue's timeline and its assignees. If an open pull request in the repository already references the issue (by "Fixes #N", a mention in its title, body or commits, or because this App opened it earlier), or the issue is assigned to anyone but the App's bot, the run does not start: the issue gets a comment saying why and what to do, the label is removed, and the register shows the run as **not started**. The comment gives pull requests by number only and people as plain names, so it quotes no one's text and notifies no one.
 2. **Sandbox.** The runner clones the repository and builds an image: the code as a single fresh commit (no history, so no later fix to look up), its dependencies installed while the network is on. Each run then starts a container with no network, an unprivileged user, every capability dropped, a read-only root filesystem, and limits on CPU, memory and processes.
 3. **Baseline.** The suite runs once before the agent starts. Tests that already fail are recorded and left out of the verdict.
 4. **Agent.** The model sees the issue as data (its title, its body, and only the comments written by the issue's author or by someone GitHub marks as the repository's owner, a member or a collaborator; the run log says how many others were left out and whose), and three MCP servers that run inside the container: `repo` (search, read, list, patch, diff), `shell` (one command at a time) and `tests` (list and run, with structured results). It locates the code, writes a test that fails for the reason in the issue, fixes the code, and calls `submit`.
@@ -189,11 +190,12 @@ uv run issue-to-pr run --repo path/to/repo --issue-file issue.md --model anthrop
 
 ```
 export GITHUB_APP_ID=...  GITHUB_APP_PRIVATE_KEY_PATH=path/to/key.pem  GITHUB_WEBHOOK_SECRET=...
+export GITHUB_APP_SLUG=...            # the App's slug: an issue assigned to <slug>[bot] is not someone else's
 export ANTHROPIC_API_KEY=...          # or another provider's key, with LLM_MODEL
 uv run uvicorn issue_to_pr.github.webhook:app --port 8000
 ```
 
-Each run gets an installation token limited to that one repository and to the permissions above, valid for an hour. Pull requests open as drafts. Also set the repository to require approval before workflows run on pull requests, so CI that holds secrets waits for a person.
+Each run gets an installation token limited to that one repository and to the permissions above, valid for an hour. The duplicate check reads the issue's timeline, which needs nothing beyond the **Issues** permission. It does not see a pull request linked only through the issue's Development sidebar that never mentions the issue: GitHub's REST timeline records that link without saying which pull request it is. Pull requests open as drafts. Also set the repository to require approval before workflows run on pull requests, so CI that holds secrets waits for a person.
 
 ## The benchmark
 
@@ -272,6 +274,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | Starting from a label, a comment, or the command line | Also from the web app's New run form: the bundled demo, or a local repository from an allowlist given when the server starts | Requested so the main job can be done without a terminal. The browser picks from lists the server built; it never sends a path, a script or a command. |
 | One Docker container per run | Docker by default; the web app also offers a local sandbox, labelled as isolating nothing, whose agent works on a scratch copy and whose verdict is replayed in a fresh copy | The safe default container has no Docker socket, and the demo should still run there end to end. |
 | Run store: runs and steps | The run is stored from the first second, before the image builds, with its setup as steps in zone A (the issue as the model saw it, the image, the baseline) and the exact verified patch | So a run is visible while its image builds, and the trajectory holds the prompt text the model was given. |
+| A label starts a run | A label starts a run unless an open pull request already references the issue or someone else is assigned; then the issue gets a comment and the run is recorded as not started | Duplicates were the second-largest reason agent pull requests went unmerged (23% of 600 in Ehsani et al., 2026). |
 | Limits end a run | A person can also stop a run from the viewer; it ends as "stopped" at its next step | A run started from a browser needs a way to be called off. |
 
 ## Status

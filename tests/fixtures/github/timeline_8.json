@@ -1,0 +1,202 @@
+[
+  {
+    "event": "labeled",
+    "created_at": "2026-10-25T10:12:47Z",
+    "actor": {
+      "login": "author-6",
+      "id": 1005,
+      "type": "User",
+      "site_admin": false
+    },
+    "label": {
+      "name": "question"
+    }
+  },
+  {
+    "event": "assigned",
+    "created_at": "2026-10-25T14:14:07Z",
+    "actor": {
+      "login": "maintainer-7",
+      "id": 1006,
+      "type": "User",
+      "site_admin": false
+    },
+    "assignee": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    }
+  },
+  {
+    "event": "subscribed",
+    "created_at": "2026-10-25T16:28:10Z",
+    "actor": {
+      "login": "user-8",
+      "id": 1007,
+      "type": "User",
+      "site_admin": false
+    }
+  },
+  {
+    "event": "commented",
+    "created_at": "2026-10-26T15:15:00Z",
+    "id": 6419641097,
+    "user": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    },
+    "author_association": "MEMBER",
+    "body": "(comment)"
+  },
+  {
+    "event": "commented",
+    "created_at": "2026-10-26T15:15:31Z",
+    "id": 6419652959,
+    "user": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    },
+    "author_association": "MEMBER",
+    "body": "(comment)"
+  },
+  {
+    "event": "commented",
+    "created_at": "2026-10-26T18:49:37Z",
+    "id": 6424571034,
+    "user": {
+      "login": "author-6",
+      "id": 1005,
+      "type": "User",
+      "site_admin": false
+    },
+    "author_association": "NONE",
+    "body": "(comment)"
+  },
+  {
+    "event": "mentioned",
+    "created_at": "2026-10-26T18:49:39Z",
+    "actor": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    }
+  },
+  {
+    "event": "subscribed",
+    "created_at": "2026-10-26T18:49:39Z",
+    "actor": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    }
+  },
+  {
+    "event": "commented",
+    "created_at": "2026-10-26T19:00:16Z",
+    "id": 6424783119,
+    "user": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    },
+    "author_association": "MEMBER",
+    "body": "(comment)"
+  },
+  {
+    "event": "commented",
+    "created_at": "2026-10-26T19:03:46Z",
+    "id": 6424854708,
+    "user": {
+      "login": "author-6",
+      "id": 1005,
+      "type": "User",
+      "site_admin": false
+    },
+    "author_association": "NONE",
+    "body": "(comment)"
+  },
+  {
+    "event": "cross-referenced",
+    "created_at": "2026-10-26T19:41:31Z",
+    "actor": {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    },
+    "updated_at": "2026-10-26T19:41:31Z",
+    "source": {
+      "type": "issue",
+      "issue": {
+        "url": "https://api.github.com/repos/geetam-test/durations/issues/13",
+        "html_url": "https://github.com/geetam-test/durations/pull/13",
+        "id": 6046896459,
+        "number": 13,
+        "title": "Accept upper-case units in parse_duration",
+        "user": {
+          "login": "maintainer-3",
+          "id": 1002,
+          "type": "User",
+          "site_admin": false
+        },
+        "labels": [],
+        "state": "open",
+        "locked": false,
+        "assignee": null,
+        "assignees": [],
+        "comments": 1,
+        "created_at": "2026-10-26T19:41:30Z",
+        "updated_at": "2026-10-26T21:17:43Z",
+        "closed_at": null,
+        "author_association": "MEMBER",
+        "body": "Related.",
+        "draft": true,
+        "pull_request": {
+          "url": "https://api.github.com/repos/geetam-test/durations/pulls/13",
+          "html_url": "https://github.com/geetam-test/durations/pull/13",
+          "diff_url": "https://github.com/geetam-test/durations/pull/13.diff",
+          "patch_url": "https://github.com/geetam-test/durations/pull/13.patch",
+          "merged_at": null
+        },
+        "repository": {
+          "full_name": "geetam-test/durations",
+          "name": "durations",
+          "owner": {
+            "login": "geetam-test",
+            "type": "Organization"
+          },
+          "html_url": "https://github.com/geetam-test/durations",
+          "private": false
+        }
+      }
+    }
+  },
+  {
+    "event": "subscribed",
+    "created_at": "2026-11-13T19:19:06Z",
+    "actor": {
+      "login": "user-9",
+      "id": 1008,
+      "type": "User",
+      "site_admin": false
+    }
+  },
+  {
+    "event": "subscribed",
+    "created_at": "2026-11-17T08:49:35Z",
+    "actor": {
+      "login": "user-10",
+      "id": 1009,
+      "type": "User",
+      "site_admin": false
+    }
+  }
+]

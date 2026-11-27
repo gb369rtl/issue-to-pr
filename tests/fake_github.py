@@ -17,6 +17,7 @@ class FakeGitHub:
     issue: dict[str, Any] = field(default_factory=dict)
     comments: list[dict[str, Any]] = field(default_factory=list)
     permissions: dict[str, str] = field(default_factory=dict)
+    timeline: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
 
     def transport(self) -> httpx.MockTransport:
@@ -34,6 +35,10 @@ class FakeGitHub:
             return httpx.Response(200, json=self.issue)
         if request.method == "GET" and path == f"{base}/issues/{n}/comments":
             return httpx.Response(200, json=self.comments)
+        if request.method == "GET" and path == f"{base}/issues/{n}/timeline":
+            per_page = int(request.url.params.get("per_page", 30))
+            page = int(request.url.params.get("page", 1))
+            return httpx.Response(200, json=self.timeline[(page - 1) * per_page : page * per_page])
         if request.method == "GET" and path.startswith(f"{base}/collaborators/"):
             user = path.split("/")[-2]
             return httpx.Response(200, json={"permission": self.permissions.get(user, "read")})

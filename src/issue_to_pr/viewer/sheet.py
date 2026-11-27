@@ -181,7 +181,7 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
             n = len(review)
             views["suite"].evidence.append(f"△ {n} existing test{'s' if n != 1 else ''} changed")
     status = run["status"]
-    views["pr"].state = {"resolved": "done", "stopped": "idle"}.get(status, "idle" if status in LIVE else "failed")
+    views["pr"].state = {"resolved": "done", "stopped": "idle", "skipped": "idle"}.get(status, "idle" if status in LIVE else "failed")
     if status not in LIVE:
         views["pr"].events = max(views["pr"].events, 1)
     if run.get("pr_url"):
@@ -296,6 +296,11 @@ def verdict_line(run: dict[str, Any], last: dict[str, Any] | None, details: dict
         return {"state": "pass", "title": "Passed an inside check",
                 "text": "Checked inside the agent's own workspace (the command line's local mode), "
                         "so this is not an independent verdict and would not become a pull request."}
+    if status == "skipped":
+        why = reason.removeprefix("not started: ")
+        return {"state": "neutral", "title": "Not started",
+                "text": f"The runner did not start, because {why}. It said so on the issue and removed the label, "
+                        "so no second pull request competes with work already under way."}
     if status == "stopped":
         return {"state": "neutral", "title": "Stopped", "text": (reason[:1].upper() + reason[1:] + ". " if reason else "") + "Nothing was verified."}
     if status == "setup_failed":
@@ -573,6 +578,8 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
             verdict, state = "✕ " + short_problem(problem), "fail"
         elif status in ("failed", "gave_up", "out_of_budget", "refused"):
             verdict, state = "not submitted", "none"
+        elif status == "skipped":
+            verdict, state = "not started", "none"
         else:
             verdict, state = "—", "none"
         end = run.get("finished_at") or (now if status in LIVE else None)

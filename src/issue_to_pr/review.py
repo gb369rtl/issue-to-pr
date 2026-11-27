@@ -200,8 +200,12 @@ def describe(items: list[dict[str, Any]]) -> str:
         parts.append(f"{len(helpers)} test helper{'s' if len(helpers) != 1 else ''}")
     what = " and ".join(parts) or "existing tests"
     text = f"The patch changes {what}"
-    if failing:
-        n = len(failing)
-        text += (f", and {n} of them fail{'s' if n == 1 else ''} in {'its' if n == 1 else 'their'} original form "
-                 "against the patched code, so the patch changed what they check")
+    if failing and len(items) == 1:
+        text += ", and its original version fails against the patched code, so the patch changed what it checks"
+    elif len(failing) == 1:
+        text += (", and 1 of them fails in its original form against the patched code, "
+                 "so the patch changed what it checks")
+    elif failing:
+        text += (f", and {len(failing)} of them fail in their original form against the patched code, "
+                 "so the patch changed what they check")
     return text + "."

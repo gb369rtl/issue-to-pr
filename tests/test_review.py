@@ -101,3 +101,13 @@ def test_case_names():
 
 def test_a_file_that_no_longer_parses_is_left_to_collection():
     assert edited_definitions("tests/t.py", OLD, "def broken(:\n") == []
+
+
+def test_the_sentence_reads_right_for_one_test_and_for_several():
+    one = [{"kind": "test", "original_fails": True}]
+    assert describe(one) == ("The patch changes 1 existing test, and its original version fails against the patched code, "
+                             "so the patch changed what it checks.")
+    two = [{"kind": "test", "original_fails": True}, {"kind": "helper", "original_fails": False}]
+    assert describe(two) == ("The patch changes 1 existing test and 1 test helper, and 1 of them fails in its original form "
+                             "against the patched code, so the patch changed what it checks.")
+    assert describe([{"kind": "test", "original_fails": False}]) == "The patch changes 1 existing test."

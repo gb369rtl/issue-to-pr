@@ -39,7 +39,8 @@ def route(event: str | None, payload: dict[str, Any], label: str) -> tuple[Job |
     if not (issue and repo and installation):
         return None, "not an issue event from an installation"
 
-    def job(trigger: str) -> Job:
+    def job(trigger: str, requested_at: str) -> Job:
+        # The title and body as the person asking for the run saw them, and when they asked.
         return Job(
             owner=repo["owner"]["login"],
             repo=repo["name"],
@@ -47,18 +48,21 @@ def route(event: str | None, payload: dict[str, Any], label: str) -> tuple[Job |
             installation_id=int(installation),
             trigger=trigger,
             requested_by=sender.get("login", ""),
+            requested_at=requested_at or "",
+            title=issue.get("title") or "",
+            body=issue.get("body") or "",
         )
 
     action = payload.get("action")
     if event == "issues" and action == "labeled":
         if (payload.get("label") or {}).get("name") == label:
-            return job("label"), "labelled"
+            return job("label", issue.get("updated_at")), "labelled"
         return None, "a different label"
     if event == "issue_comment" and action == "created":
         body = ((payload.get("comment") or {}).get("body") or "").strip()
         if body.split("\n", 1)[0].strip().lower() == COMMAND:
             # Write access is checked by the worker, with the API, before anything runs.
-            return job("comment"), "command comment"
+            return job("comment", (payload.get("comment") or {}).get("created_at")), "command comment"
         return None, "an ordinary comment"
     return None, f"event {event}/{action} is not a trigger"
 

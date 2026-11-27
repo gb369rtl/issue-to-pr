@@ -70,7 +70,9 @@
     {% endif %}
     {% if issue_text %}
     <details class="detail"><summary>The issue as the model saw it</summary>
-      {% if left_out %}<p class="hint">{{ left_out | length }} comment{{ "s" if left_out | length != 1 else "" }} left out, because {{ "they were" if left_out | length != 1 else "it was" }} written by someone who is neither the issue's author nor the repository's owner, a member or a collaborator: <span class="mono">{{ left_out | join(", ") }}</span>.</p>{% endif %}
+      {% set outsiders, late = left_out %}
+      {% if outsiders %}<p class="hint">{{ outsiders | length }} comment{{ "s" if outsiders | length != 1 else "" }} left out, because {{ "they were" if outsiders | length != 1 else "it was" }} written by someone who is neither the issue's author nor the repository's owner, a member or a collaborator: <span class="mono">{{ outsiders | join(", ") }}</span>.</p>{% endif %}
+      {% if late %}<p class="hint">{{ late | length }} comment{{ "s" if late | length != 1 else "" }} by the issue's author left out, because {{ "they were" if late | length != 1 else "it was" }} written or edited after the run was asked for, so no one with access to the repository had read {{ "them" if late | length != 1 else "it" }}: <span class="mono">{{ late | join(", ") }}</span>. The title and body are the ones from that moment.</p>{% endif %}
       <pre class="issue-text">{{ issue_text }}</pre></details>
     {% endif %}
 

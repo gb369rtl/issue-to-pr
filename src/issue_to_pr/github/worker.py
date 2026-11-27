@@ -42,6 +42,10 @@ class Job:
     installation_id: int
     trigger: str  # "label" or "comment"
     requested_by: str
+    # From the webhook: when the run was asked for, and the issue's title and body at that moment.
+    requested_at: str = ""
+    title: str = ""
+    body: str = ""
 
     @property
     def key(self) -> str:
@@ -105,13 +109,17 @@ def _skip(job: Job, gh: GitHub, cfg: WorkerConfig, data: dict[str, Any], found: 
     return {"status": "skipped", "reason": reason, "blockers": [b.to_json() for b in found], "run_id": run_id}
 
 
-def issue_from_github(data: dict[str, Any], comments: list[dict[str, Any]]) -> Issue:
-    """The issue as the model will see it: its title and body, and only the comments it may trust."""
-    kept, left = trusted_comments(data, comments)
-    return Issue(
-        int(data["number"]), data.get("title") or "", data.get("body") or "", kept, data.get("html_url", ""),
-        left_out=tuple(str(x) for x in left),
-    )
+def issue_from_github(data: dict[str, Any], comments: list[dict[str, Any]], snapshot: Job | None = None) -> Issue:
+    """The issue as the model will see it: its title and body, and only the comments it may trust.
+
+    With a `snapshot` (the job, from the webhook) the title and body are the ones at the moment the
+    run was asked for, and the author's later comments are left out.
+    """
+    title, body, at = data.get("title") or "", data.get("body") or "", ""
+    if snapshot is not None and snapshot.requested_at:
+        title, body, at = snapshot.title or title, snapshot.body, snapshot.requested_at
+    kept, left = trusted_comments(data, comments, requested_at=at)
+    return Issue(int(data["number"]), title, body, kept, data.get("html_url", ""), left_out=tuple(str(x) for x in left))
 
 
 def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
@@ -128,7 +136,10 @@ def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
         if found:
             return _skip(job, gh, cfg, data, found)
         info = gh.repository()
-        issue = issue_from_github({**data, "number": job.number}, gh.comments(job.number))
+        issue = issue_from_github({**data, "number": job.number}, gh.comments(job.number), snapshot=job)
+        if job.requested_at and ((data.get("body") or "") != job.body or (data.get("title") or "") != job.title):
+            log.info("job %s: the issue was edited after the run was asked for; the text at %s is used",
+                     job.key, job.requested_at)
         if issue.left_out:
             log.info("job %s: %d comment(s) left out, not by the issue's author or someone with access: %s",
                      job.key, len(issue.left_out), ", ".join(issue.left_out))

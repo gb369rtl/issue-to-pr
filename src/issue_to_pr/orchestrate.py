@@ -18,7 +18,7 @@ from typing import Any
 from .agent.runner import Budget, RunResult, run_issue
 from .checks import Check, describe_baseline, read_checks, run_check
 from .errors import technical
-from .issue import Issue
+from .issue import Issue, describe_left_out
 from .llm import LLM, Usage
 from .sandbox.docker import DependencyInstallError, DockerSandbox
 from .sandbox.local import LocalSandbox
@@ -111,9 +111,7 @@ async def solve_issue(
     try:
         summary = f"issue #{issue.number} as the model will see it"
         if issue.left_out:
-            n = len(issue.left_out)
-            summary += (f"; {n} comment{'s' if n != 1 else ''} left out, written by someone who is neither the issue's "
-                        "author nor the repository's owner, a member or a collaborator")
+            summary += "; " + describe_left_out(issue.left_out)
         setup(
             "issue", summary,
             arguments={"sandbox": sandbox.kind, "repository": repository, "number": issue.number,

@@ -8,10 +8,20 @@
   <link rel="stylesheet" href="/static/theme.css">
 </head>
 <body>
+  <a class="skip" href="#content">Skip to content</a>
   <main class="sheet">
     <div class="ticks-top" aria-hidden="true">{% for c in "ABCDEF" %}<span class="tick" style="left: calc(var(--zone) * {{ loop.index0 }} + var(--zone) / 2)">{{ c }}</span>{% endfor %}</div>
     <div class="ticks-left" aria-hidden="true">{% for r in range(1, 9) %}<span class="tick" style="top: calc(var(--zone) * {{ r - 1 }} + var(--zone) / 2)">{{ r }}</span>{% endfor %}</div>
+    <nav class="strip" aria-label="Main">
+      <a class="mark" href="/">issue-to-pr</a>
+      <span class="links">
+        <a href="/"{% if nav == "runs" %} aria-current="page"{% endif %}>Runs</a>
+        <a href="/runs/new"{% if nav == "new" %} aria-current="page"{% endif %}>New run</a>
+      </span>
+    </nav>
+    <div id="content">
     {% block body %}{% endblock %}
+    </div>
   </main>
   {% block scripts %}{% endblock %}
 </body>

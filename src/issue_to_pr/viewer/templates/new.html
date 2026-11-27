@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% set nav = "new" %}
+{% block title %}New run · issue-to-pr{% endblock %}
+{% macro error(name) -%}
+{% if errors.get(name) %}<p class="field-error" id="err-{{ name }}">✕ {{ errors[name] }}</p>{% endif %}
+{%- endmacro %}
+{% macro described(name, hint="") -%}
+{% set ids = [] %}{% if hint %}{% set _ = ids.append(hint) %}{% endif %}{% if errors.get(name) %}{% set _ = ids.append("err-" ~ name) %}{% endif %}{% if ids %} aria-describedby="{{ ids | join(' ') }}"{% endif %}{% if errors.get(name) %} aria-invalid="true"{% endif %}
+{%- endmacro %}
+{% block body %}
+<header class="page-head">
+  <div>
+    <p class="mono crumb"><a href="/">Drawing register</a> / new run</p>
+    <h1>New run</h1>
+    <p class="lede">Describe an issue. The agent reproduces it with a failing test and fixes the code in a sandbox. The runner then replays the patch in a fresh copy: only a fix that turns that test from failing to passing, with no new failures, is verified.</p>
+  </div>
+</header>
+
+{% if errors %}
+<div class="notice fail" role="alert" tabindex="-1" id="form-errors">
+  <p><strong>The run did not start.</strong> {{ errors | length }} field{{ "s" if errors | length != 1 else "" }} below need{{ "" if errors | length != 1 else "s" }} a change.</p>
+</div>
+{% endif %}
+
+<form method="post" action="/runs" class="request" novalidate>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="request-layout">
+    <div class="request-main">
+      <fieldset>
+        <legend>Repository</legend>
+        {{ error("repo") }}
+        <div class="choices">
+          {% for o in catalog.options %}
+          <label class="choice">
+            <input type="radio" name="repo" value="{{ o.key }}" data-kind="{{ o.kind }}"{% if values.repo == o.key %} checked{% endif %}>
+            <span class="choice-text">
+              {% if o.is_demo %}
+              <span class="choice-title">Bundled demo</span>
+              <span class="choice-detail">A small package with a seeded bug, described in its <code>ISSUE.md</code>. Each run copies it into a fresh temporary git repository.</span>
+              {% else %}
+              <span class="choice-title mono">{{ o.name }}</span>
+              <span class="choice-detail"><span class="mono">{{ o.path }}</span> · HEAD <span class="mono">{{ o.head }}</span> on {{ o.branch }}{% if o.dirty %} · uncommitted changes are not included{% endif %}</span>
+              {% endif %}
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        {% if not has_repos_flag %}
+        <p class="hint">To offer your own repositories here, start the server with <code>--repos PATH</code> (repeat it for each one). The browser only ever chooses from that list.</p>
+        {% endif %}
+      </fieldset>
+
+      <fieldset>
+        <legend>Issue</legend>
+        {% if catalog.demo %}<p class="hint" id="demo-hint" data-demo-title="{{ demo[0] }}" data-demo-body="{{ demo[1] }}">The demo's issue is filled in. You can edit it, but the scripted stand-in replays the same fix whatever it says.</p>{% endif %}
+        <div class="field narrow">
+          <label for="number">Number <span class="optional">(optional)</span></label>
+          <input id="number" name="number" inputmode="numeric" autocomplete="off" value="{{ values.number }}"{{ described("number") }}>
+          {{ error("number") }}
+        </div>
+        <div class="field">
+          <label for="title">Title</label>
+          <input id="title" name="title" autocomplete="off" maxlength="300" value="{{ values.title }}"{{ described("title") }} required>
+          {{ error("title") }}
+        </div>
+        <div class="field">
+          <label for="body">Body</label>
+          <textarea id="body" name="body" rows="9"{{ described("body", "body-hint") }} required>{{ values.body }}</textarea>
+          <p class="hint" id="body-hint">Paste it as it is on GitHub. Hidden HTML comments and invisible characters are removed before the model reads it.</p>
+          {{ error("body") }}
+        </div>
+      </fieldset>
+    </div>
+
+    <div class="request-side">
+      <fieldset>
+        <legend>Model</legend>
+        {{ error("model") }}
+        {% if stand_in_only %}
+        <p class="notice">No model key is set, so the only model is the <strong>scripted stand-in</strong>. It does not read the issue: it replays the steps a good agent takes on the demo. Set <code>ANTHROPIC_API_KEY</code> (or another provider's key) and restart to use a real model.</p>
+        {% endif %}
+        <div class="choices">
+          {% for m in models %}
+          <label class="choice">
+            <input type="radio" name="model" value="{{ m.key }}" data-stand-in="{{ 'yes' if m.stand_in else 'no' }}"{% if values.model == m.key %} checked{% endif %}>
+            <span class="choice-text">
+              <span class="choice-title">{{ m.label }}</span>
+              <span class="choice-detail">{% if m.stand_in %}No model and no cost. Only for the bundled demo.{% elif m.needs_id %}Key found in the environment; type the model id below.{% else %}<span class="mono">{{ m.spec }}</span>{% endif %}</span>
+            </span>
+          </label>
+          {% if m.needs_id %}
+          <div class="model-id">
+            <label for="model_id_{{ m.provider }}">Model id</label>
+            <input id="model_id_{{ m.provider }}" name="model_id_{{ m.provider }}" autocomplete="off" spellcheck="false" value="{{ values.get('model_id_' ~ m.provider, '') }}">
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <p class="hint" id="stand-in-local" hidden>The scripted stand-in only works on the bundled demo.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sandbox</legend>
+        {{ error("sandbox") }}
+        <div class="choices">
+          <label class="choice{% if not docker[0] %} unavailable{% endif %}">
+            <input type="radio" name="sandbox" value="docker"{% if values.sandbox == "docker" %} checked{% endif %}{% if not docker[0] %} disabled{% endif %}>
+            <span class="choice-text">
+              <span class="choice-title">Docker</span>
+              <span class="choice-detail">{% if docker[0] %}A locked-down container with no network and no credentials; the verdict is replayed in a fresh one. {{ docker[1] }}.{% else %}Not available: {{ docker[1] }}.{% endif %}</span>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="sandbox" value="local"{% if values.sandbox == "local" %} checked{% endif %}>
+            <span class="choice-text">
+              <span class="choice-title">Local: isolates nothing</span>
+              <span class="choice-detail">The agent's commands run on this machine as the server's user, with its network and files. It works on a scratch copy, and the verdict is replayed in another one.</span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Limits</legend>
+        <div class="limit-cells">
+          <div class="field">
+            <label for="attempts">Attempts</label>
+            <input id="attempts" name="attempts" inputmode="numeric" value="{{ values.attempts }}"{{ described("attempts") }}>
+          </div>
+          <div class="field">
+            <label for="max_usd">Cost limit, $</label>
+            <input id="max_usd" name="max_usd" inputmode="decimal" value="{{ values.max_usd }}"{{ described("max_usd") }}>
+          </div>
+          <div class="field">
+            <label for="max_minutes">Time limit, min</label>
+            <input id="max_minutes" name="max_minutes" inputmode="decimal" value="{{ values.max_minutes }}"{{ described("max_minutes") }}>
+          </div>
+          <div class="field">
+            <label for="effort">Effort</label>
+            <select id="effort" name="effort">{% for e in efforts %}<option{% if values.effort == e %} selected{% endif %}>{{ e }}</option>{% endfor %}</select>
+          </div>
+        </div>
+        {{ error("attempts") }}{{ error("max_usd") }}{{ error("max_minutes") }}
+      </fieldset>
+
+      <div class="submit-row">
+        <button class="button" type="submit">Start run</button>
+        <p class="hint">The run page opens at once and follows the run live.</p>
+      </div>
+    </div>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="/static/newrun.js" defer></script>{% endblock %}

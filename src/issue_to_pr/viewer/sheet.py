@@ -9,6 +9,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..agent.runner import Budget
 from ..rules import is_test_file, parse_patch
 
 STAGES = [
@@ -82,9 +83,14 @@ class DiffLine:
     text: str
 
 
+LIVE = ("queued", "running")
+
+
 def _stage_of(step: dict[str, Any], state: dict[str, Any]) -> str:
     kind, name = step["kind"], step["name"]
     args = json.loads(step["arguments"]) if step["arguments"] else {}
+    if kind == "setup":
+        return "issue"
     if kind == "verify":
         return "suite"
     if kind == "control":
@@ -112,8 +118,9 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
     result = json.loads(run["result_json"]) if run.get("result_json") else {}
     started = run["created_at"]
     views = {key: StageView(key, title, COLUMNS[i]) for i, (key, title) in enumerate(STAGES)}
-    views["issue"].events = 1
-    views["issue"].evidence = [f"#{run['issue_number']}"]
+    setup = {s["name"]: s for s in steps if s["kind"] == "setup"}
+    views["issue"].events = 0 if setup else 1
+    views["issue"].evidence = [f"#{run['issue_number']}"] if run.get("issue_number") else []
     views["issue"].state = "done"
     rows: dict[str, int] = {}
     state: dict[str, Any] = {}
@@ -139,12 +146,20 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
         events.append(
             Event(
                 seq=s["seq"], zone=zone, stage=stage, kind=s["kind"], name=s["name"] or "",
-                t=round(s["at"] - started, 1), arguments=_short_args(s["name"], args),
+                t=round(s["at"] - started, 1),
+                arguments=_setup_args(s["name"], args) if s["kind"] == "setup" else _short_args(s["name"], args),
                 summary=describe_result(s["name"], s.get("result"), s["summary"]),
                 is_error=bool(s["is_error"]), ms=s["ms"], attempt=s["attempt"],
             )
         )
 
+    sandbox = _sandbox_of(setup, result)
+    if sandbox:
+        views["issue"].evidence.append("docker sandbox" if sandbox == "docker" else "local: no isolation")
+    if "baseline" in setup:
+        views["issue"].evidence.append("baseline " + (setup["baseline"]["summary"] or "").split(",")[0])
+    # Before the agent starts, the limits shown are the ones the run was asked for.
+    shown = config or _planned(setup)
     views["locate"].evidence = [_short_path(p) for p in read_files[:6]]
     verdicts = [s for s in steps if s["kind"] == "verify"]
     last = json.loads(verdicts[-1]["result"]) if verdicts else None
@@ -161,30 +176,130 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
             [f"{details.get('suite_passed', '?')} passed, no new failures"] if last["passed"] else [last["problem"][:120]]
         )
     status = run["status"]
-    views["pr"].state = {"resolved": "done", "running": "active"}.get(status, "failed")
-    if status != "running":
+    views["pr"].state = {"resolved": "done", "stopped": "idle"}.get(status, "idle" if status in LIVE else "failed")
+    if status not in LIVE:
         views["pr"].events = max(views["pr"].events, 1)
     if run.get("pr_url"):
         views["pr"].evidence = ["opened as a draft", "#" + run["pr_url"].rstrip("/").rsplit("/", 1)[-1]]
     elif status == "resolved":
         views["pr"].evidence = ["ready for a pull request"]
+    elif status in LIVE:
+        views["pr"].evidence = []
     else:
         views["pr"].evidence = ["none: " + status.replace("_", " ")]
-    if status == "running":
-        current = events[-1].stage if events else "locate"
+    if status in LIVE:
+        current = events[-1].stage if events else "issue"
         views[current].state = "active"
 
     return {
         "run": run,
         "result": result,
-        "config": config,
+        "config": shown,
         "views": [views[k] for k, _ in STAGES],
         "events": events,
         "revisions": _revisions(steps, started),
-        "limits": _limits(run, result, config),
-        "certificate": _certificate(details) if details else None,
+        "limits": _limits(run, result, shown),
+        "certificate": _certificate(details) if details.get("reproducing_test") or details.get("before") else None,
         "diff": parse_diff(result.get("diff", "")),
+        "sandbox": sandbox,
+        "issue_text": setup["issue"]["result"] if "issue" in setup else None,
+        "baseline": setup["baseline"]["summary"] if "baseline" in setup else None,
+        "setup_log": result.get("log_tail") or (setup["image"]["result"] if "image" in setup and setup["image"]["is_error"] else None),
+        "phase": phase(run, steps, config, sandbox),
+        "verdict": verdict_line(run, last, details, sandbox),
+        "live": status in LIVE,
+        "stand_in": run.get("provider") == "scripted",
     }
+
+
+def _planned(setup: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    if "request" not in setup:
+        return {}
+    req = json.loads(setup["request"]["arguments"] or "{}")
+    return {
+        "max_attempts": req.get("attempts"),
+        "max_usd": req.get("max_usd"),
+        "max_seconds": req["max_minutes"] * 60 if req.get("max_minutes") else None,
+        "max_steps_per_attempt": Budget().max_steps_per_attempt,
+        "effort": req.get("effort"),
+    }
+
+
+def _sandbox_of(setup: dict[str, dict[str, Any]], result: dict[str, Any]) -> str | None:
+    for name in ("issue", "request"):
+        if name in setup:
+            args = json.loads(setup[name]["arguments"] or "{}")
+            if args.get("sandbox"):
+                return args["sandbox"]
+    return result.get("sandbox")
+
+
+def _setup_args(name: str | None, args: dict[str, Any]) -> str:
+    if name == "issue":
+        return f"{args.get('sandbox', '')} sandbox · {args.get('repository', '')}".strip(" ·")
+    if name == "image" and args.get("image"):
+        return str(args["image"])
+    return ""
+
+
+def phase(run: dict[str, Any], steps: list[dict[str, Any]], config: dict[str, Any], sandbox: str | None) -> str:
+    """What a run that has not finished is doing now, in one sentence."""
+    status = run["status"]
+    if status == "queued":
+        return "Waiting for the run ahead of it to finish."
+    if status != "running":
+        return ""
+    done = {s["name"] for s in steps if s["kind"] == "setup"}
+    if config:
+        work = [s for s in steps if s["kind"] not in ("setup", "config")]
+        attempt = work[-1]["attempt"] if work else 1
+        calls = sum(1 for s in steps if s["kind"] == "tool")
+        limit = config.get("max_attempts")
+        return f"Attempt {attempt}{f' of {limit}' if limit else ''}: {calls} tool call{'s' if calls != 1 else ''} so far."
+    if "baseline" in done:
+        return "Starting the MCP servers in the sandbox."
+    if "image" in done:
+        return "Running the test suite once, before the agent starts, to record what already fails."
+    if "issue" in done:
+        if sandbox == "local":
+            return "Copying the repository into a scratch directory."
+        return ("Building the sandbox image, or reusing one built earlier. "
+                "A first build downloads a few hundred megabytes and can take several minutes.")
+    if "request" in done:
+        return "Preparing the repository."
+    return "Starting."
+
+
+def verdict_line(run: dict[str, Any], last: dict[str, Any] | None, details: dict[str, Any], sandbox: str | None) -> dict[str, str]:
+    """The run's outcome as a state (pass, fail, neutral) and a sentence a maintainer can act on."""
+    status, reason = run["status"], (run.get("reason") or "").strip()
+    where = "a fresh copy on this machine" if sandbox == "local" else "a fresh container"
+    if status in LIVE:
+        return {"state": "live", "title": "Running" if status == "running" else "Queued", "text": ""}
+    if status == "resolved":
+        if details.get("reproducing_test") or details.get("before"):
+            return {"state": "pass", "title": "Verified",
+                    "text": f"The runner replayed the patch in {where}: the new test failed before the change and "
+                            "passes after it, and the suite has no new failures."}
+        return {"state": "pass", "title": "Passed an inside check",
+                "text": "Checked inside the agent's own workspace (the command line's local mode), "
+                        "so this is not an independent verdict and would not become a pull request."}
+    if status == "stopped":
+        return {"state": "neutral", "title": "Stopped", "text": (reason[:1].upper() + reason[1:] + ". " if reason else "") + "Nothing was verified."}
+    if status == "setup_failed":
+        return {"state": "fail", "title": "Setup failed",
+                "text": "The repository's dependencies failed to install, so the agent never started. The install log is below."}
+    if status == "gave_up":
+        return {"state": "fail", "title": "The agent gave up", "text": "Its reason, in the model's own words: " + (reason or "none given")}
+    if status == "out_of_budget":
+        return {"state": "fail", "title": "Stopped at a limit", "text": (reason[:1].upper() + reason[1:] + ".") if reason else ""}
+    if status == "refused":
+        return {"state": "fail", "title": "The model declined", "text": "The model refused the request, so nothing was changed."}
+    if status == "failed" and last is not None and not last.get("passed"):
+        return {"state": "fail", "title": "Not verified", "text": last.get("problem") or reason}
+    if status == "failed":
+        return {"state": "fail", "title": "Not verified", "text": reason[:1].upper() + reason[1:] + "." if reason else ""}
+    return {"state": "fail", "title": "Error", "text": reason or "The run ended on an error."}
 
 
 def _short_path(path: str | None) -> str:
@@ -239,7 +354,7 @@ def _short_args(name: str | None, args: dict[str, Any]) -> str:
 
 
 def _revisions(steps: list[dict[str, Any]], started: float) -> list[Revision]:
-    attempts = sorted({s["attempt"] for s in steps if s["kind"] != "config"})
+    attempts = sorted({s["attempt"] for s in steps if s["kind"] not in ("config", "setup")})
     out = []
     for a in attempts:
         mine = [s for s in steps if s["attempt"] == a]
@@ -274,10 +389,11 @@ def _limits(run: dict[str, Any], result: dict[str, Any], config: dict[str, Any])
     max_usd = config.get("max_usd")
     max_s = config.get("max_seconds")
     duration = run.get("duration_s") or 0.0
+    calls = run.get("tool_calls") or 0
     return [
-        Limit("Attempts", attempts, max_attempts, f"{attempts} / {max_attempts}"),
-        Limit("Tool calls", run.get("tool_calls") or 0, (per_attempt * max_attempts) if per_attempt and max_attempts else None,
-              f"{run.get('tool_calls') or 0} / {per_attempt} per attempt"),
+        Limit("Attempts", attempts, max_attempts, f"{attempts} / {max_attempts}" if max_attempts else str(attempts)),
+        Limit("Tool calls", calls, (per_attempt * max_attempts) if per_attempt and max_attempts else None,
+              f"{calls} / {per_attempt} per attempt" if per_attempt else str(calls)),
         Limit("Time", duration / 60, (max_s / 60) if max_s else None, f"{duration / 60:.1f} / {max_s / 60:.0f} min" if max_s else f"{duration / 60:.1f} min"),
         Limit("Cost", cost or 0.0, max_usd, (f"${cost:.2f}" if cost is not None else "not known") + (f" / ${max_usd:.2f}" if max_usd else "")),
     ]
@@ -349,3 +465,66 @@ def side_by_side(lines: list[DiffLine]) -> list[tuple[DiffLine | None, DiffLine 
             pairs.append((line, line))
     flush()
     return pairs
+
+
+@dataclass
+class RegisterRow:
+    run: dict[str, Any]
+    model: str
+    stand_in: bool
+    verdict: str
+    verdict_state: str  # pass | fail | none
+    duration: str
+    cost: str
+
+
+def duration_text(seconds: float | None) -> str:
+    if seconds is None:
+        return "—"
+    seconds = max(0, int(round(seconds)))
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, secs = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes} min {secs:02d} s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min"
+
+
+def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]], now: float) -> list[RegisterRow]:
+    """The register's columns for each run: model, the runner's verdict, wall time and cost."""
+    rows = []
+    for run in runs:
+        status = run["status"]
+        v = verdicts.get(run["id"])
+        if status in LIVE:
+            verdict, state = "—", "none"
+        elif v is not None and v.get("passed"):
+            details = v.get("details") or {}
+            independent = bool(details.get("reproducing_test") or details.get("before"))
+            verdict, state = ("✓ verified", "pass") if independent else ("inside check only", "none")
+        elif v is not None:
+            problem = (v.get("problem") or "rejected").strip()
+            verdict, state = "✕ " + (problem if len(problem) <= 80 else problem[:77] + "..."), "fail"
+        elif status in ("failed", "gave_up", "out_of_budget", "refused"):
+            verdict, state = "not submitted", "none"
+        else:
+            verdict, state = "—", "none"
+        end = run.get("finished_at") or (now if status in LIVE else None)
+        duration = duration_text(end - run["created_at"]) if end else "—"
+        if status in LIVE:
+            duration += " so far"
+        cost = run.get("cost_usd")
+        stand_in = run.get("provider") == "scripted"
+        rows.append(
+            RegisterRow(
+                run=run,
+                model="stand-in" if stand_in else (run.get("model") or "—"),
+                stand_in=stand_in,
+                verdict=verdict,
+                verdict_state=state,
+                duration=duration,
+                cost="—" if status in LIVE and not cost else (f"${cost:.2f}" if cost is not None else "not known"),
+            )
+        )
+    return rows

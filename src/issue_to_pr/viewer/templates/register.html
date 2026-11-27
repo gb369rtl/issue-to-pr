@@ -1,29 +1,38 @@
 {% extends "base.html" %}
+{% set nav = "runs" %}
 {% block title %}Runs · issue-to-pr{% endblock %}
 {% block body %}
-<header style="margin-bottom: 24px">
-  <h1>Drawing register</h1>
-  <p class="lede">Every run of the agent, newest first. Each one opens as a change sheet: what it read, how it reproduced the issue, what it changed and how the runner verified it.</p>
+<header class="page-head">
+  <div>
+    <h1>Drawing register</h1>
+    <p class="lede">Every run of the agent, newest first. Each one opens as a change sheet: what it read, how it reproduced the issue, what it changed and how the runner verified it.</p>
+  </div>
+  <a class="button" href="/runs/new">New run</a>
 </header>
+{% if stand_in_only %}
+<p class="notice"><strong>No model key is set.</strong> Runs use the scripted stand-in, which replays a fixed fix for the bundled demo issue. The MCP servers, the sandbox and the verdict are real.</p>
+{% endif %}
 {% if runs %}
-<table>
-  <thead><tr><th>Run</th><th>Issue</th><th>Repository</th><th>Result</th><th class="num">Attempts</th><th class="num">Tool calls</th><th class="num">Cost</th><th class="num">Time</th></tr></thead>
+<table class="register">
+  <thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Repository</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Verdict</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Cost</th></tr></thead>
   <tbody>
-  {% for r in runs %}
+  {% for row in runs %}{% set r = row.run %}
     <tr>
-      <td><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a></td>
-      <td>#{{ r.issue_number }} {{ r.issue_title }}</td>
-      <td class="mono">{{ r.repository }}</td>
-      <td class="status-{{ r.status }}">{{ r.status | replace("_", " ") }}</td>
-      <td class="num">{{ r.attempts }}</td>
-      <td class="num">{{ r.tool_calls }}</td>
-      <td class="num">{{ "$%.2f" | format(r.cost_usd) if r.cost_usd is not none else "—" }}</td>
-      <td class="num">{{ "%.0f s" | format(r.duration_s) if r.duration_s else "—" }}</td>
+      <td data-label="Run"><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a></td>
+      <td data-label="Issue">{% if r.issue_number %}#{{ r.issue_number }} {% endif %}{{ r.issue_title }}</td>
+      <td data-label="Repository" class="mono">{{ r.repository }}</td>
+      <td data-label="Model" class="mono">{{ row.model }}</td>
+      <td data-label="Status" class="status-{{ r.status }}">{{ status_label(r.status) }}</td>
+      <td data-label="Verdict" class="verdict-{{ row.verdict_state }}">{{ row.verdict }}</td>
+      <td data-label="Duration" class="num">{{ row.duration }}</td>
+      <td data-label="Cost" class="num">{{ row.cost }}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p class="lede">No runs yet. Start one with <code>issue-to-pr run</code>; it appears here as soon as the agent begins.</p>
+<div class="empty">
+  <p><strong>No runs yet.</strong> Start one from <a href="/runs/new">New run</a>: the bundled demo works with no key and no setup. Runs started with <code>issue-to-pr run</code> or the GitHub App appear here too.</p>
+</div>
 {% endif %}
 {% endblock %}

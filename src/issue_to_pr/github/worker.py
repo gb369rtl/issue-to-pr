@@ -25,7 +25,9 @@ from ..llm import LLM, make_llm
 from ..orchestrate import solve_issue
 from ..review import describe
 from ..store import RunStore
+from ..llm.factory import parse_spec
 from .api import GitHub, new_client
+from .preflight import blockers, skip_comment
 from .text import failure_comment, pr_body, pr_title
 from .thread import trusted_comments
 
@@ -56,6 +58,8 @@ class WorkerConfig:
     db: Path = Path("runs") / "runs.sqlite3"
     bot_name: str = "issue-to-pr"
     bot_email: str = "issue-to-pr@users.noreply.github.com"
+    # The App's own user on GitHub, "<app slug>[bot]": an issue assigned to it is not someone else's work.
+    bot_login: str = "issue-to-pr[bot]"
     llm_factory: Callable[[str], LLM] = make_llm
     transport: httpx.BaseTransport | None = None  # tests swap in a fake GitHub
 
@@ -80,6 +84,27 @@ def _git(cwd: Path, *args: str, env: dict[str, str], input: bytes | None = None)
     return done.stdout.decode("utf-8", "replace")
 
 
+def _skip(job: Job, gh: GitHub, cfg: WorkerConfig, data: dict[str, Any], found: list) -> dict[str, Any]:
+    """Someone is already on this issue: say why on the issue, remove the label, and record a run that never started."""
+    text = skip_comment(found, cfg.label)
+    reason = "not started: " + "; and ".join(b.sentence for b in found)
+    log.info("job %s %s", job.key, reason)
+    gh.comment(job.number, text)
+    gh.remove_label(job.number, cfg.label)
+    try:
+        provider, model = parse_spec(cfg.model)
+    except ValueError:
+        provider, model = "", cfg.model
+    store = RunStore(cfg.db)
+    run_id = store.start_run(repository=f"{job.owner}/{job.repo}", issue_number=job.number,
+                             issue_title=data.get("title") or "", base_commit="", provider=provider, model=model)
+    store.add_step(run_id, 1, 0, "setup", "preflight", summary=reason, is_error=True,
+                   arguments={"trigger": job.trigger, "blockers": [b.to_json() for b in found]})
+    store.finish_run(run_id, status="skipped", reason=reason, cost_usd=0.0,
+                     result_json={"preflight": [b.to_json() for b in found], "comment": text})
+    return {"status": "skipped", "reason": reason, "blockers": [b.to_json() for b in found], "run_id": run_id}
+
+
 def issue_from_github(data: dict[str, Any], comments: list[dict[str, Any]]) -> Issue:
     """The issue as the model will see it: its title and body, and only the comments it may trust."""
     kept, left = trusted_comments(data, comments)
@@ -98,8 +123,11 @@ def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
             log.info("ignoring %s: %s cannot write to the repository", job.key, job.requested_by)
             return {"status": "ignored", "reason": "requester lacks write access"}
 
-        info = gh.repository()
         data = gh.issue(job.number)
+        found = blockers(data, gh.timeline(job.number), f"{job.owner}/{job.repo}", cfg.bot_login)
+        if found:
+            return _skip(job, gh, cfg, data, found)
+        info = gh.repository()
         issue = issue_from_github({**data, "number": job.number}, gh.comments(job.number))
         if issue.left_out:
             log.info("job %s: %d comment(s) left out, not by the issue's author or someone with access: %s",

@@ -95,6 +95,10 @@ def draft_for(run: dict[str, Any], steps: list[dict[str, Any]], sandbox: str | N
         return Draft("none", "", "", "The draft appears here when the run finishes.")
     if status == "stopped":
         return Draft("none", "", "", "A stopped run produces no pull request and no comment.")
+    if status == "skipped":
+        result = json.loads(run["result_json"]) if run.get("result_json") else {}
+        return Draft("comment", "", result.get("comment") or "", "Someone was already on this issue, so the GitHub App "
+                     "posted this instead of starting a run.")
     if status == "error":
         return Draft("none", "", "", "The run ended on an error. The GitHub App posts nothing in that case; the error is above.")
     outcome = outcome_of(run, steps)

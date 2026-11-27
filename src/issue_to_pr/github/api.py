@@ -46,6 +46,16 @@ class GitHub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return self._call("GET", f"{self.base}/issues/{number}/comments", params={"per_page": 100})
 
+    def timeline(self, number: int, max_pages: int = 10) -> list[dict[str, Any]]:
+        """The issue's timeline events (cross-references, assignments, comments), up to 1,000 of them."""
+        events: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            batch = self._call("GET", f"{self.base}/issues/{number}/timeline", params={"per_page": 100, "page": page})
+            events += batch or []
+            if not batch or len(batch) < 100:
+                break
+        return events
+
     def permission(self, user: str) -> str:
         return self._call("GET", f"{self.base}/collaborators/{user}/permission")["permission"]
 

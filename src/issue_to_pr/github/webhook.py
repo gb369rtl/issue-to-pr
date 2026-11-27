@@ -122,6 +122,8 @@ def create_app(creds: AppCredentials, dispatcher: Dispatcher, label: str = "agen
 def _production_app() -> FastAPI:
     creds = AppCredentials.from_env()
     cfg = WorkerConfig(model=os.environ.get("LLM_MODEL", "anthropic:claude-opus-5-5"))
+    if os.environ.get("GITHUB_APP_SLUG"):
+        cfg.bot_login = f"{os.environ['GITHUB_APP_SLUG']}[bot]"
 
     def handle(job: Job) -> None:
         with new_client() as client:

@@ -1,0 +1,40 @@
+{
+  "url": "https://api.github.com/repos/geetam-test/durations/issues/8",
+  "html_url": "https://github.com/geetam-test/durations/issues/8",
+  "id": 6023303880,
+  "number": 8,
+  "title": "parse_duration rejects upper-case units",
+  "user": {
+    "login": "author-6",
+    "id": 1005,
+    "type": "User",
+    "site_admin": false
+  },
+  "labels": [
+    {
+      "name": "question"
+    }
+  ],
+  "state": "open",
+  "locked": false,
+  "assignee": {
+    "login": "maintainer-3",
+    "id": 1002,
+    "type": "User",
+    "site_admin": false
+  },
+  "assignees": [
+    {
+      "login": "maintainer-3",
+      "id": 1002,
+      "type": "User",
+      "site_admin": false
+    }
+  ],
+  "comments": 5,
+  "created_at": "2026-10-25T10:12:46Z",
+  "updated_at": "2026-10-26T19:03:46Z",
+  "closed_at": null,
+  "author_association": "NONE",
+  "body": "format_duration(90) returns '1m'. I expected '1m30s'."
+}

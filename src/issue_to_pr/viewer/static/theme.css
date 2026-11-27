@@ -166,7 +166,7 @@ section { margin-bottom: 36px; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .new { animation: none; } }
 
-.status-stopped { color: var(--ink-2); }
+.status-stopped, .status-skipped { color: var(--ink-2); }
 .status-queued, .status-running { color: var(--ink); }
 
 /* Page furniture: skip link, the strip along the top of the sheet, page heads. */

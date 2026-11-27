@@ -296,12 +296,12 @@ pre.log-tail, pre.issue-text, pre.md-source {
 .mark-review { color: var(--hold); background: var(--hold-bg); padding: 1px 6px; font-family: var(--mono); font-size: 12px; }
 /* On a phone each changed test is a block: its name, then what happened, then its lines scrolling in their own frame. */
 @media (max-width: 640px) {
-  .review-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .review-table, .review-table tbody, .review-table tr, .review-table td { display: block; }
-  .review-table tr { border-top: 1px solid var(--ink); }
-  .review-table tr.review-lines { border-top: 0; }
-  .review-table td { border: 0; padding: 4px 0; min-width: 0; }
-  .review-table td[data-label]::before { content: attr(data-label); display: block; font: 400 12px/16px var(--text); color: var(--ink-2); }
+  .review-table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .review-table, .review-table > tbody, .review-table > tbody > tr, .review-table > tbody > tr > td { display: block; }
+  .review-table > tbody > tr { border-top: 1px solid var(--ink); }
+  .review-table > tbody > tr.review-lines { border-top: 0; }
+  .review-table > tbody > tr > td { border: 0; padding: 4px 0; min-width: 0; }
+  .review-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font: 400 12px/16px var(--text); color: var(--ink-2); }
 }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .section-head a { font-size: 14px; }

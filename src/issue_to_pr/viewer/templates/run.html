@@ -1,20 +1,56 @@
 {% extends "base.html" %}
-{% block title %}#{{ run.issue_number }} {{ run.issue_title }} · issue-to-pr{% endblock %}
+{% set nav = "runs" %}
+{% block title %}{% if run.issue_number %}#{{ run.issue_number }} {% endif %}{{ run.issue_title }} · issue-to-pr{% endblock %}
 {% block body %}
 <div class="layout">
   <div class="main">
-    <header style="margin-bottom: 20px">
-      <p class="mono" style="margin: 0 0 4px"><a href="/">Drawing register</a> / {{ run.id }}</p>
-      <h1>#{{ run.issue_number }} {{ run.issue_title }}</h1>
+    <header class="run-head">
+      <p class="mono crumb"><a href="/">Drawing register</a> / {{ run.id }}</p>
+      <h1>{% if run.issue_number %}#{{ run.issue_number }} {% endif %}{{ run.issue_title }}</h1>
     </header>
+
+    <div class="verdict {{ verdict.state }}" id="verdict">
+      <p class="verdict-title" role="status" aria-live="polite">
+        <span id="verdict-title">{{ verdict.title }}</span>{% if live %}<span class="sep" aria-hidden="true"> · </span><span id="phase">{% if run.status == "queued" and ahead %}Waiting for {{ ahead }} run{{ "s" if ahead != 1 else "" }} ahead of it to finish.{% else %}{{ phase }}{% endif %}</span>{% endif %}
+      </p>
+      {% if verdict.text %}<p class="verdict-text">{{ verdict.text }}</p>{% endif %}
+      {% if live and managed %}
+      <form method="post" action="/runs/{{ run.id }}/stop" class="stop">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button secondary" type="submit" id="stop"{% if stopping %} disabled{% endif %}>{{ "Stopping after the current step" if stopping else "Stop run" }}</button>
+      </form>
+      {% elif live %}
+      <p class="hint">Started outside this server (the command line or the GitHub App), so it can only be stopped there.</p>
+      {% endif %}
+    </div>
+
+    {% if stand_in or sandbox == "local" %}
+    <div class="notes">
+      {% if stand_in %}<p class="notice"><strong>Model: scripted stand-in.</strong> It calls no model: it replays a fixed fix for the demo issue. The MCP servers, the sandbox and the verdict are real.</p>{% endif %}
+      {% if sandbox == "local" %}<p class="notice"><strong>Sandbox: local, nothing isolated.</strong> The agent's commands run on the server's machine as its user, with its network and files. The verdict is replayed in a fresh copy, not a container.</p>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if setup_log %}
+    <section aria-labelledby="h-setup">
+      <h2 id="h-setup">Install log</h2>
+      <pre class="log-tail">{{ setup_log }}</pre>
+    </section>
+    {% endif %}
+    {% if result.error %}
+    <details class="detail"><summary>Technical detail</summary><pre class="log-tail">{{ result.error }}</pre></details>
+    {% endif %}
+    {% if issue_text %}
+    <details class="detail"><summary>The issue as the model saw it</summary><pre class="issue-text">{{ issue_text }}</pre></details>
+    {% endif %}
 
     <section aria-labelledby="h-stages">
       <h2 id="h-stages">Stages</h2>
       <div class="drawing">
         {% for v in views %}
-        <div class="view {{ v.state }}" id="view-{{ v.key }}">
+        <div class="view {{ v.state }}" id="view-{{ v.key }}" data-stage="{{ v.key }}">
           <div class="frame">
-            <div class="count">{{ v.events }}<small>{{ "event" if v.events == 1 else "events" }}</small></div>
+            <div class="count"><span class="n">{{ v.events }}</span><small>{{ "event" if v.events == 1 else "events" }}</small></div>
             <div class="state">{% if v.state == "failed" %}did not pass{% elif v.state == "active" %}<span class="elapsed" data-since="{{ run.created_at }}">running</span>{% elif v.state == "idle" %}not reached{% else %}done{% endif %}</div>
           </div>
           <div class="caption">{{ v.title }}, view {{ v.column }}</div>
@@ -52,7 +88,10 @@
 
     {% if diff %}
     <section aria-labelledby="h-diff">
-      <h2 id="h-diff">Change</h2>
+      <div class="section-head">
+        <h2 id="h-diff">Change</h2>
+        {% if has_patch %}<a href="/runs/{{ run.id }}/change.patch" download>Download .patch</a>{% endif %}
+      </div>
       <div class="diff diff-split">
         <table>
           {% for left, right in split %}
@@ -79,11 +118,29 @@
     </section>
     {% endif %}
 
+    <section aria-labelledby="h-draft">
+      <h2 id="h-draft">{{ "Comment draft" if draft.kind == "comment" else "Pull-request draft" }}</h2>
+      {% if draft.kind == "pull_request" %}
+      <p class="lede">What the GitHub App would open as a draft pull request for this run, from the runner's own fields. Anything the model wrote is shown as plain text in a code block.</p>
+      <div class="draft">
+        <p class="draft-title"><span class="label">Title</span><span class="value">{{ draft.title }}</span></p>
+        <div class="draft-body md">{{ draft_html }}</div>
+      </div>
+      <details class="detail"><summary>Markdown source</summary><pre class="md-source">{{ draft.body }}</pre></details>
+      {% elif draft.kind == "comment" %}
+      <p class="lede">There is no verified fix, so the GitHub App would post this on the issue instead of opening a pull request.</p>
+      <div class="draft"><div class="draft-body md">{{ draft_html }}</div></div>
+      <details class="detail"><summary>Markdown source</summary><pre class="md-source">{{ draft.body }}</pre></details>
+      {% else %}
+      <p class="lede">{{ draft.note }}</p>
+      {% endif %}
+    </section>
+
     <section aria-labelledby="h-log">
       <h2 id="h-log">Event log</h2>
       <table class="log">
         <thead><tr><th>Zone</th><th class="num">t+ s</th><th>Tool</th><th>Arguments</th><th>Result</th><th class="num">ms</th></tr></thead>
-        <tbody id="events" data-run="{{ run.id }}" data-status="{{ run.status }}" data-last="{{ events[-1].seq if events else 0 }}">
+        <tbody id="events" data-run="{{ run.id }}" data-status="{{ run.status }}" data-live="{{ 'yes' if live else 'no' }}" data-last="{{ events[-1].seq if events else 0 }}">
           {% for e in events %}
           <tr id="{{ e.zone }}" class="{{ 'err' if e.is_error else '' }}">
             <td><a href="#{{ e.zone }}">{{ e.zone }}</a></td>
@@ -94,6 +151,7 @@
             <td class="num">{{ "%.0f" | format(e.ms) if e.ms is not none else "" }}</td>
           </tr>
           {% endfor %}
+          {% if not events %}<tr class="placeholder"><td colspan="6">{{ "No events yet. They appear here as they happen." if live else "No events were recorded." }}</td></tr>{% endif %}
         </tbody>
       </table>
     </section>
@@ -114,6 +172,7 @@
             <td class="num">{{ "$%.2f" | format(r.cost) if r.cost is not none else "—" }}</td>
           </tr>
           {% endfor %}
+          {% if not revisions %}<tr class="placeholder"><td colspan="5">{{ "No attempt yet." if live else "The agent never started." }}</td></tr>{% endif %}
         </tbody>
       </table>
     </section>
@@ -136,13 +195,15 @@
     <div class="title-block">
       <div class="head"><h2 style="margin: 0">Change sheet</h2></div>
       <div class="cells">
-        <div class="cell wide"><span class="label">Issue</span><span class="value">#{{ run.issue_number }} {{ run.issue_title }}</span></div>
+        <div class="cell wide"><span class="label">Issue</span><span class="value">{% if run.issue_number %}#{{ run.issue_number }} {% endif %}{{ run.issue_title }}</span></div>
         <div class="cell"><span class="label">Repository</span><span class="value">{{ run.repository }}</span></div>
-        <div class="cell"><span class="label">Base commit</span><span class="value">{{ (run.base_commit or "")[:12] }}</span></div>
-        <div class="cell"><span class="label">Model</span><span class="value">{{ config.model or (run.provider ~ ":" ~ run.model) }}</span></div>
+        <div class="cell"><span class="label">Base commit</span><span class="value">{{ (run.base_commit or "—")[:12] }}</span></div>
+        <div class="cell"><span class="label">Model</span><span class="value">{% if stand_in %}scripted stand-in{% else %}{{ config.model or (run.provider ~ ":" ~ run.model) }}{% endif %}</span></div>
         <div class="cell"><span class="label">Effort</span><span class="value">{{ config.effort or "—" }}</span></div>
+        <div class="cell"><span class="label">Sandbox</span><span class="value">{% if sandbox == "local" %}local, no isolation{% elif sandbox %}{{ sandbox }}{% else %}—{% endif %}</span></div>
+        <div class="cell"><span class="label">Duration</span><span class="value">{{ "%.0f s" | format(wall) if wall < 120 else "%.1f min" | format(wall / 60) }}{{ " so far" if live else "" }}</span></div>
         <div class="cell"><span class="label">Result</span><span class="value status-{{ run.status }}">{{ run.status | replace("_", " ") }}</span></div>
-        <div class="cell"><span class="label">Pull request</span><span class="value">{% if run.pr_url %}<a href="{{ run.pr_url }}">{{ run.pr_url.rsplit("/", 1)[-1] }}</a>{% else %}none{% endif %}</span></div>
+        <div class="cell"><span class="label">Pull request</span><span class="value">{% if run.pr_url %}<a href="{{ run.pr_url }}">{{ run.pr_url.rsplit("/", 1)[-1] }}</a>{% elif draft.kind == "pull_request" %}<a href="#h-draft">draft only</a>{% else %}none{% endif %}</span></div>
         <div class="cell wide"><span class="label">Run</span><span class="value">{{ run.id }} · <a href="/runs/{{ run.id }}/trajectory.jsonl">trajectory</a></span></div>
       </div>
     </div>

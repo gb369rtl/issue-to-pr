@@ -59,7 +59,7 @@ Verifier = Callable[[Submission, dict[str, Client]], Awaitable[Verdict]]
 @dataclass
 class RunResult:
     run_id: str
-    status: str  # resolved | gave_up | failed | out_of_budget | refused | error
+    status: str  # resolved | gave_up | failed | out_of_budget | refused | stopped | error | setup_failed
     reason: str
     attempts: int
     tool_calls: int
@@ -115,19 +115,31 @@ async def run_issue(
     verify: Verifier = verify_in_sandbox,
     effort: str | None = "high",
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    run_id: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> RunResult:
+    """Run the agent on one issue.
+
+    `run_id` continues a run already in the store (the orchestrator records the
+    sandbox setup first); otherwise a new run is created. `should_stop` is
+    checked before every model call: when it returns true the run ends as
+    "stopped" with the work so far recorded.
+    """
     emit = on_event or (lambda kind, data: None)
-    run_id = store.start_run(
-        repository=repository,
-        issue_number=issue.number,
-        issue_title=issue.title,
-        base_commit=base_commit,
-        provider=llm.provider,
-        model=llm.model,
-    )
+    if run_id is None:
+        run_id = store.start_run(
+            repository=repository,
+            issue_number=issue.number,
+            issue_title=issue.title,
+            base_commit=base_commit,
+            provider=llm.provider,
+            model=llm.model,
+        )
+    else:
+        store.update_run(run_id, status="running", base_commit=base_commit, provider=llm.provider, model=llm.model)
     started = time.monotonic()
     usage = Usage(cost_usd=0.0, cost_source="price_table")
-    seq = 0
+    seq = store.last_seq(run_id)
     attempt = 1
     steps_in_attempt = 0
     tool_calls = 0
@@ -160,6 +172,9 @@ async def run_issue(
             step("config", "limits", arguments={**asdict(budget), "effort": effort, "model": llm.spec, "tools": [t.name for t in tools]})
 
             while True:
+                if should_stop is not None and should_stop():
+                    status, reason = "stopped", "stopped on request before it finished"
+                    break
                 elapsed = time.monotonic() - started
                 if elapsed > budget.max_seconds:
                     status, reason = "out_of_budget", f"time limit of {budget.max_seconds:.0f} s reached"

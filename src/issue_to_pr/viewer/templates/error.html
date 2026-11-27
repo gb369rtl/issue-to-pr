@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ status }} · issue-to-pr{% endblock %}
+{% block body %}
+<header class="page-head">
+  <div>
+    <h1>{% if status == 404 %}Not found{% elif status == 403 %}Refused{% elif status == 409 %}Not possible{% else %}Something went wrong{% endif %}</h1>
+    <p class="lede">{{ message }}</p>
+  </div>
+</header>
+<p><a href="/">Back to the drawing register</a></p>
+{% endblock %}

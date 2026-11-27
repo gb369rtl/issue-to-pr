@@ -73,15 +73,49 @@ class RunStore:
         db.row_factory = sqlite3.Row
         return db
 
-    def start_run(self, *, repository: str, issue_number: int, issue_title: str, base_commit: str, provider: str, model: str) -> str:
+    def start_run(
+        self,
+        *,
+        repository: str,
+        issue_number: int,
+        issue_title: str,
+        base_commit: str,
+        provider: str,
+        model: str,
+        status: str = "running",
+    ) -> str:
+        """Create a run. The viewer creates its runs as "queued" so they can be shown before they start."""
         run_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         with closing(self._connect()) as db, db:
             db.execute(
                 "insert into runs (id, repository, issue_number, issue_title, base_commit, provider, model, status, created_at)"
-                " values (?, ?, ?, ?, ?, ?, ?, 'running', ?)",
-                (run_id, repository, issue_number, issue_title, base_commit, provider, model, time.time()),
+                " values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run_id, repository, issue_number, issue_title, base_commit, provider, model, status, time.time()),
             )
         return run_id
+
+    def update_run(self, run_id: str, **fields: Any) -> None:
+        """Change fields of a run that has not finished (finish_run also records the end time)."""
+        if not fields:
+            return
+        names = ", ".join(f"{k} = ?" for k in fields)
+        with closing(self._connect()) as db, db:
+            db.execute(f"update runs set {names} where id = ?", (*fields.values(), run_id))
+
+    def merge_result(self, run_id: str, extra: dict[str, Any]) -> None:
+        """Add keys to a run's stored result without replacing what is there."""
+        run = self.run(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        data = json.loads(run["result_json"]) if run.get("result_json") else {}
+        data.update(extra)
+        self.update_run(run_id, result_json=json.dumps(data))
+
+    def last_seq(self, run_id: str) -> int:
+        """The highest step number stored for a run, 0 if it has none."""
+        with closing(self._connect()) as db:
+            row = db.execute("select coalesce(max(seq), 0) from steps where run_id = ?", (run_id,)).fetchone()
+        return int(row[0])
 
     def add_step(
         self,
@@ -137,6 +171,33 @@ class RunStore:
     def runs(self, limit: int = 200) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
             rows = db.execute("select * from runs order by created_at desc limit ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def last_verdicts(self) -> dict[str, dict[str, Any]]:
+        """For every run that submitted, the runner's last verdict on it: {"passed", "problem", "details"}."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "select s.run_id, s.result from steps s join ("
+                "  select run_id, max(seq) as seq from steps where kind = 'verify' group by run_id"
+                ") last on s.run_id = last.run_id and s.seq = last.seq"
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            try:
+                out[row["run_id"]] = json.loads(row["result"] or "{}")
+            except json.JSONDecodeError:
+                continue
+        return out
+
+    def run_ids_with_step(self, kind: str, name: str) -> set[str]:
+        with closing(self._connect()) as db:
+            rows = db.execute("select distinct run_id from steps where kind = ? and name = ?", (kind, name)).fetchall()
+        return {r[0] for r in rows}
+
+    def runs_with_status(self, *statuses: str) -> list[dict[str, Any]]:
+        marks = ", ".join("?" for _ in statuses)
+        with closing(self._connect()) as db:
+            rows = db.execute(f"select * from runs where status in ({marks}) order by created_at", statuses).fetchall()
         return [dict(r) for r in rows]
 
     def steps(self, run_id: str) -> list[dict[str, Any]]:

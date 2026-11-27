@@ -1,5 +1,6 @@
-"""Command line: run the agent on one issue.
+"""Command line: run the agent on one issue, or serve the web app.
 
+    issue-to-pr serve [--repos PATH ...]          # the UI: start runs, follow them, read the verdict
     issue-to-pr run --repo PATH --issue-file ISSUE.md [--model anthropic:claude-opus-5-5]
 """
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -42,6 +44,8 @@ def _print_event(kind: str, data: dict) -> None:
     elif kind == "baseline":
         failing = ", ".join(data["failing"]) or "none"
         print(f"  baseline: {data['passed']} passing; already failing: {failing}")
+    elif kind == "setup" and data["name"] == "image":
+        print(f"  sandbox: {data['summary']}")
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -94,13 +98,28 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if result.status == "resolved" else 1
 
 
-def cmd_view(args: argparse.Namespace) -> int:
+def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    from .viewer.app import create_viewer
+    from .viewer.app import allowed_hosts_for, create_viewer
+    from .viewer.service import Settings
 
-    print(f"Run viewer on http://{args.host}:{args.port}/  (runs from {args.db})")
-    uvicorn.run(create_viewer(args.db), host=args.host, port=args.port, log_level="warning")
+    repos = list(args.repos or [])
+    repos += [Path(p) for p in os.environ.get("ISSUE_TO_PR_REPOS", "").split(os.pathsep) if p.strip()]
+    settings = Settings(install_cmd=args.install_cmd, docker_test_cmd=args.test_cmd or "python -m pytest")
+    if args.test_cmd:
+        settings.local_test_cmd = args.test_cmd
+    try:
+        app = create_viewer(args.db, repos=repos, settings=settings, workers=args.max_parallel,
+                            allowed_hosts=allowed_hosts_for(args.host))
+    except ValueError as exc:
+        print(f"issue-to-pr serve: {exc}", file=sys.stderr)
+        return 2
+    shown = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    print(f"issue-to-pr on http://{shown}:{args.port}/  (runs stored in {args.db})")
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("  warning: there is no login. Keep this port off the public internet.", file=sys.stderr)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
 
@@ -176,11 +195,20 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--db", type=Path, default=DEFAULT_DB)
     run.set_defaults(func=cmd_run)
 
-    view = sub.add_parser("view", help="open the run viewer")
-    view.add_argument("--db", type=Path, default=DEFAULT_DB)
-    view.add_argument("--host", default="127.0.0.1")
-    view.add_argument("--port", type=int, default=8080)
-    view.set_defaults(func=cmd_view)
+    for name, text in (("serve", "serve the web app: start runs, follow them live, read the verdict"),
+                       ("view", "the same as serve")):
+        serve = sub.add_parser(name, help=text)
+        serve.add_argument("--db", type=Path, default=DEFAULT_DB, help="the runs database (default runs/runs.sqlite3)")
+        serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1; there is no login)")
+        serve.add_argument("--port", type=int, default=8080)
+        serve.add_argument("--repos", type=Path, action="append", metavar="PATH",
+                           help="a local git repository the UI may run on; repeat for several")
+        serve.add_argument("--max-parallel", type=int, default=1, help="runs at once; later ones queue (default 1)")
+        serve.add_argument("--install-cmd", default="pip install --no-cache-dir -e .",
+                           help="how --repos repositories are installed in the Docker image")
+        serve.add_argument("--test-cmd", default=None,
+                           help='how their tests run (default "python -m pytest" in Docker, this Python locally)')
+        serve.set_defaults(func=cmd_serve)
 
     bench = sub.add_parser("bench", help="the benchmark: fetch, select, run, grade, report").add_subparsers(dest="step", required=True)
     fetch = bench.add_parser("fetch", help="download SWE-rebench tasks to a JSON Lines file")

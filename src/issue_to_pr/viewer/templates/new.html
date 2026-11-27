@@ -107,7 +107,7 @@
             <input type="radio" name="sandbox" value="docker"{% if values.sandbox == "docker" %} checked{% endif %}{% if not docker[0] %} disabled{% endif %}>
             <span class="choice-text">
               <span class="choice-title">Docker</span>
-              <span class="choice-detail">{% if docker[0] %}A locked-down container with no network and no credentials; the verdict is replayed in a fresh one. {{ docker[1] }}.{% else %}Not available: {{ docker[1] }}.{% endif %}</span>
+              <span class="choice-detail">{% if docker[0] %}A locked-down container with no network and no credentials; the verdict is replayed in a fresh one. {{ docker[1] }}.{% else %}Not available: {{ docker[1] }}.{% if docker_hint %} {{ docker_hint }}{% endif %}{% endif %}</span>
             </span>
           </label>
           <label class="choice">

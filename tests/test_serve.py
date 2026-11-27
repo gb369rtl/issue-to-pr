@@ -326,3 +326,12 @@ def test_a_docker_run_from_the_form_is_verified_in_a_fresh_container(tmp_path):
         assert "Sandbox: local" not in page and "a fresh container built from base commit" in page
         setup = {s["name"]: s for s in store.steps(run_id) if s["kind"] == "setup"}
         assert json.loads(setup["image"]["arguments"])["image"].startswith("itp-demo:")
+
+
+def test_inside_the_container_a_missing_docker_is_explained():
+    from issue_to_pr.viewer.service import docker_hint
+
+    assert docker_hint(NO_DOCKER, {}) == ""
+    assert docker_hint(DOCKER, {"ISSUE_TO_PR_IN_CONTAINER": "1"}) == ""
+    assert "on purpose" in docker_hint(NO_DOCKER, {"ISSUE_TO_PR_IN_CONTAINER": "1"})
+    assert "DOCKER_GID" in docker_hint((False, "permission denied on the Docker socket"), {"ISSUE_TO_PR_IN_CONTAINER": "1"})

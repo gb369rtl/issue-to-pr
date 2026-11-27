@@ -43,6 +43,7 @@ from .service import (
     configuration,
     default_model_key,
     demo_issue,
+    docker_hint,
     model_options,
     parse_form,
 )
@@ -109,6 +110,7 @@ def create_viewer(
             "catalog": catalog,
             "models": models,
             "docker": docker,
+            "docker_hint": docker_hint(docker),
             "values": values,
             "errors": errors,
             "efforts": EFFORTS,

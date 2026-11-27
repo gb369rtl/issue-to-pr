@@ -1,0 +1,47 @@
+# docker compose up --build
+#   The safe default, on http://127.0.0.1:8080/. No Docker socket: the container can
+#   run the bundled demo with the local sandbox (labelled in the UI as isolating
+#   nothing; here it is confined to this container). The Docker sandbox shows as
+#   unavailable, with the reason.
+#
+# DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose --profile docker up --build app-docker
+#   The Docker sandbox, on http://127.0.0.1:8081/. It mounts the host's Docker socket,
+#   and whoever controls that socket controls the host as root. Read the README first.
+
+name: issue-to-pr
+
+x-environment: &environment
+  # Keys pass through from your shell; empty means "not set". Nothing is written to disk.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+
+services:
+  app:
+    build: .
+    image: issue-to-pr:dev
+    environment: *environment
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - runs:/data
+
+  app-docker:
+    profiles: ["docker"]
+    build: .
+    image: issue-to-pr:dev
+    environment: *environment
+    ports:
+      - "127.0.0.1:8081:8080"
+    # The group that owns the socket on the host, so the non-root app user may use it.
+    group_add:
+      - "${DOCKER_GID:-0}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runs-docker:/data
+
+volumes:
+  runs:
+  runs-docker:

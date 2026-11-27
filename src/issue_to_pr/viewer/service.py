@@ -520,6 +520,17 @@ class DockerProbe:
             return self._value
 
 
+def docker_hint(docker: tuple[bool, str], env: Mapping[str, str] | None = None) -> str:
+    """What to do about a missing Docker, when this server runs in the project's own container."""
+    env = os.environ if env is None else env
+    if docker[0] or not env.get("ISSUE_TO_PR_IN_CONTAINER"):
+        return ""
+    if "permission denied" in docker[1]:
+        return "Set DOCKER_GID to the group that owns /var/run/docker.sock on the host, and start the container again."
+    return ("This container has no Docker socket, on purpose: it is the safe default. "
+            "The README's Docker section explains the docker profile, and what mounting the socket gives away.")
+
+
 def configuration(models: list[ModelOption], docker: tuple[bool, str], catalog: Catalog) -> dict[str, Any]:
     """What /healthz and the pages say about this server. Never a key: only which providers have one."""
     return {

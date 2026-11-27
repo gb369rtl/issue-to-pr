@@ -20,4 +20,5 @@ runs/
 # Secrets never belong in the repo
 .env
 .env.*
+!.env.example
 *.pem

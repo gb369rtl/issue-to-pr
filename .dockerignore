@@ -1,0 +1,20 @@
+# Only pyproject.toml, uv.lock, .python-version, README.md, src/ and examples/ are needed.
+.git
+.github
+.venv
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+runs
+bench
+docs
+tests
+scripts
+*.sqlite3
+.env
+.env.*
+*.pem
+Dockerfile
+compose.yaml

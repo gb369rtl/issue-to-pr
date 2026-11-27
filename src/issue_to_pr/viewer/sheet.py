@@ -476,6 +476,34 @@ class RegisterRow:
     verdict_state: str  # pass | fail | none
     duration: str
     cost: str
+    verdict_detail: str = ""
+
+
+# The runner's reasons for refusing a submission, as a few words for the register.
+SHORT_PROBLEMS = [
+    ("already passes", "test already passes"),
+    ("was not found", "test not found"),
+    ("could not be collected", "test not collected"),
+    ("never reaches the bug", "not a reproduction"),
+    ("not in the test body", "not a reproduction"),
+    ("is skipped", "test skipped"),
+    ("No test was added", "no reproducing test"),
+    ("Only tests changed", "no source change"),
+    ("No change was made", "no change"),
+    ("do not apply", "patch does not apply"),
+    ("breaks the runner's rules", "breaks a diff rule"),
+    ("flaky", "flaky test"),
+    ("still fails after the fix", "test still fails"),
+    ("breaks other tests", "new test failures"),
+    ("does not pass", "test does not pass"),
+]
+
+
+def short_problem(problem: str) -> str:
+    for needle, label in SHORT_PROBLEMS:
+        if needle in problem:
+            return label
+    return problem if len(problem) <= 40 else problem[:37].rstrip() + "..."
 
 
 def duration_text(seconds: float | None) -> str:
@@ -505,7 +533,7 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
             verdict, state = ("✓ verified", "pass") if independent else ("inside check only", "none")
         elif v is not None:
             problem = (v.get("problem") or "rejected").strip()
-            verdict, state = "✕ " + (problem if len(problem) <= 80 else problem[:77] + "..."), "fail"
+            verdict, state = "✕ " + short_problem(problem), "fail"
         elif status in ("failed", "gave_up", "out_of_budget", "refused"):
             verdict, state = "not submitted", "none"
         else:
@@ -525,6 +553,7 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
                 verdict_state=state,
                 duration=duration,
                 cost="—" if status in LIVE and not cost else (f"${cost:.2f}" if cost is not None else "not known"),
+                verdict_detail=(v.get("problem") or "") if v is not None and not v.get("passed") else "",
             )
         )
     return rows

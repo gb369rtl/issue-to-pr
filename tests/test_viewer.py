@@ -118,3 +118,12 @@ def test_model_text_is_escaped(tmp_path):
     store.add_step(run_id, 10, 1, "tool", "run", arguments={"command": "<script>alert(1)</script>"}, summary="<img src=x onerror=alert(1)>")
     page = TestClient(create_viewer(tmp_path / "runs.sqlite3")).get(f"/runs/{run_id}").text
     assert "<script>alert(1)</script>" not in page and "&lt;img src=x" in page
+
+
+def test_rejections_read_as_a_few_words_in_the_register():
+    from issue_to_pr.viewer.sheet import short_problem
+
+    assert short_problem("The reproducing test t already passes on the unfixed code, so it does not show the bug.") == "test already passes"
+    assert short_problem("The diff breaks the runner's rules: lock file changed") == "breaks a diff rule"
+    assert short_problem("The fix breaks other tests: a, b") == "new test failures"
+    assert short_problem("Something nobody planned for happened in a way that is long") == "Something nobody planned for happened..."

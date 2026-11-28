@@ -114,4 +114,4 @@ These are properties of the build, measured on the machine below. They are not a
 
 ## Model
 
-None yet. The default for the measured runs is `anthropic:claude-opus-5-5` at effort `high`; the run records name the provider, model and effort for every number.
+None on the laptop (2026-11-20). On 2026-11-27 the real runs used `anthropic:claude-opus-5-5` at effort `low` and, for one attempt, `anthropic:claude-haiku-5-5` (blocks above); the run records name the provider, model and effort for every number.

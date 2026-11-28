@@ -1,6 +1,6 @@
 # Issue to PR
 
-A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool the agent uses is reached over MCP. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
+A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool that touches the repository is reached over MCP; the agent's two signals to the runner, `submit` and `give_up`, are the runner's own. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
 
 ![A verified run: the verdict, the six stages, the test certificate and the change](docs/run.png)
 
@@ -343,9 +343,9 @@ The design was reviewed against the state of the field in November 2026 before t
 | 3 | The sandbox: image, network off, limits | done; a hostile issue reaches nothing |
 | 4 | Baseline, reproduce-first and the diff rules | done; a run with no failing test opens no pull request |
 | 5 | The GitHub App | done against a fake GitHub; the live check needs a test repository |
-| 6 | Scoring | harness done; the measured run needs API keys |
+| 6 | Scoring | harness done; first measured run of 5 issues with Claude Opus 5.5 in [RESULTS.md](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55); the 50-task run and its control are still to do |
 | 7 | The run viewer | done |
 | 8 | The web app: start, follow and stop runs from the browser; Docker image | done; the main job works from the UI with the stand-in and both sandboxes |
 | 9 | [The problem](#the-problem): test edits held for review, trusted comments only, the issue as it was when the run was asked for, the duplicate check, the repository's own checks, the import check, a blinded review sample | done; tested with the stand-in and with GitHub responses recorded from its REST API |
 
-What is left needs keys or approval: the real-model runs, the benchmark and its control, and the live GitHub check. [RESULTS.md](RESULTS.md) says exactly what has and has not been measured.
+What is left needs budget, people or approval: the 50-task benchmark and its control, the blinded review by people, and the live GitHub check. [RESULTS.md](RESULTS.md) says exactly what has and has not been measured.

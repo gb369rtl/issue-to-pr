@@ -351,3 +351,40 @@ td.mono, .log td { overflow-wrap: anywhere; }
   .log tr.placeholder td { grid-column: 1 / -1; }
   .layout table:not(.log) td, .layout table:not(.log) th { padding-left: 4px; padding-right: 4px; }
 }
+
+/* The replay: a slim ink band above the sheet says what the page is, and the pages stay the app's own. */
+.replay-band {
+  margin: 0; padding: 6px 16px; background: var(--ink); color: var(--sheet);
+  font: 400 12px/18px var(--mono); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
+}
+.replay-band a { color: var(--sheet); }
+.replay-band a:focus-visible { outline-color: #F5B971; }
+/* Two verdicts side by side: the runner's, during the run, and the hidden tests', afterwards. */
+.verdict-pair { display: grid; gap: 12px; margin-bottom: 16px; max-width: 100ch; }
+.verdict-pair .verdict { margin-bottom: 0; align-content: start; }
+@media (min-width: 900px) { .verdict-pair { grid-template-columns: 1fr 1fr; } }
+.verdict-by { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.verdict.neutral .verdict-title { color: var(--ink-2); }
+/* The New run form in its recorded state: every control disabled, the text still readable. */
+fieldset.frozen { margin: 0; }
+fieldset.frozen .choice { cursor: default; }
+fieldset.frozen input:disabled, fieldset.frozen textarea:disabled, fieldset.frozen select:disabled {
+  color: var(--ink); background: var(--sheet); border-style: dashed; opacity: 1; -webkit-text-fill-color: var(--ink);
+}
+fieldset.frozen .button:disabled { color: var(--ink-2); background: var(--panel); border: 1px dashed var(--rule); }
+/* The replay's landing page. */
+.title-block.numbers { max-width: 100ch; }
+.title-block.numbers .cells .cell:nth-last-child(-n+1) { border-bottom: 0; }
+pre.run-yourself { max-width: 80ch; }
+.colophon { border-top: 1px solid var(--ink); padding-top: 12px; }
+table.replays .wrap a.hint-inline { white-space: nowrap; }
+table.register .hint-inline.detail { display: block; }
+/* A repository name breaks only after its slash. */
+table.register td.repo { overflow-wrap: normal; }
+.verdict .test-names { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 1px solid var(--rule); }
+.verdict .test-names li { font: 400 12px/18px var(--mono); font-variation-settings: "wdth" 87.5; overflow-wrap: anywhere; }
+.verdict .test-names + .verdict-by, .verdict .verdict-text + .verdict-by { margin-top: 6px; }
+@media (max-width: 640px) {
+  .title-block.numbers .cells { grid-template-columns: 1fr; }
+  .title-block.numbers .cell { border-right: 0; }
+}

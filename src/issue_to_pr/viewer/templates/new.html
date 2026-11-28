@@ -16,14 +16,17 @@
   </div>
 </header>
 
+{% if replay %}
+<p class="notice"><strong>In the replay this is not live; <a href="{{ replay.quick_start }}">run it yourself</a>.</strong> The form is disabled. It shows the settings of <a href="{{ link('/runs/' ~ form_run.id) }}">the recorded demo run</a> with {{ form_run.model }}, {{ form_run.recorded }}. That run was started from the command line with these settings; in the app, the model is offered here once its key is set in the environment.</p>
+{% endif %}
 {% if errors %}
 <div class="notice fail" role="alert" tabindex="-1" id="form-errors">
   <p><strong>The run did not start.</strong> {{ errors | length }} field{{ "s" if errors | length != 1 else "" }} below need{{ "" if errors | length != 1 else "s" }} a change.</p>
 </div>
 {% endif %}
 
-<form method="post" action="{{ link('/runs') }}" class="request" novalidate>
-  <input type="hidden" name="csrf" value="{{ csrf }}">
+<form{% if not replay %} method="post" action="{{ link('/runs') }}"{% endif %} class="request" novalidate>
+  {% if replay %}<fieldset class="frozen" disabled>{% else %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endif %}
   <div class="request-layout">
     <div class="request-main">
       <fieldset>
@@ -145,10 +148,11 @@
 
       <div class="submit-row">
         <button class="button" type="submit">Start run</button>
-        <p class="hint">The run page opens at once and follows the run live.</p>
+        {% if replay %}<p class="hint">In the replay this is not live; <a href="{{ replay.quick_start }}">run it yourself</a>.</p>{% else %}<p class="hint">The run page opens at once and follows the run live.</p>{% endif %}
       </div>
     </div>
   </div>
+  {% if replay %}</fieldset>{% endif %}
 </form>
 {% endblock %}
-{% block scripts %}<script src="{{ link('/static/newrun.js') }}" defer></script>{% endblock %}
+{% block scripts %}{% if not replay %}<script src="{{ link('/static/newrun.js') }}" defer></script>{% endif %}{% endblock %}

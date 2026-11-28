@@ -9,7 +9,9 @@
       <h1>{% if run.issue_number %}#{{ run.issue_number }} {% endif %}{{ run.issue_title }}</h1>
     </header>
 
+    {% if grade %}<div class="verdict-pair">{% endif %}
     <div class="verdict {{ verdict.state }}" id="verdict">
+      {% if grade %}<p class="verdict-by">issue-to-pr's runner, during the run</p>{% endif %}
       <p class="verdict-title" role="status" aria-live="polite">
         <span id="verdict-title">{{ verdict.title }}</span>{% if live %}<span class="sep" aria-hidden="true"> · </span><span id="phase">{% if run.status == "queued" and ahead %}Waiting for {{ ahead }} run{{ "s" if ahead != 1 else "" }} ahead of it to finish.{% else %}{{ phase }}{% endif %}</span>{% endif %}
       </p>
@@ -23,7 +25,26 @@
       <p class="hint">Started outside this server (the command line or the GitHub App), so it can only be stopped there.</p>
       {% endif %}
     </div>
+    {% if grade %}
+    <div class="verdict {{ grade.state }}" id="hidden-tests">
+      <p class="verdict-by">{{ grade.by }}</p>
+      <p class="verdict-title">{{ grade.title }}</p>
+      <p class="verdict-text">{{ grade.text }}</p>
+      {% if grade.failed %}<p class="verdict-by">Failing, from the maintainers' fix</p><ul class="test-names">{% for t in grade.failed %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+      {% if grade.broke %}<p class="verdict-by">Existing behaviour, now failing</p><ul class="test-names">{% for t in grade.broke %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    </div>
+    {% endif %}
 
+    {% if source %}
+    <div class="notes">
+      <p class="notice"><strong>A real issue, from <a href="https://swe-rebench.com/">SWE-rebench</a>.</strong> <a href="{{ source.issue_url }}">{{ source.repository }}#{{ source.issue }}</a> on GitHub, fixed by its maintainers in <a href="{{ source.fix_url }}">pull request #{{ source.fix_pr }}</a>, whose tests are the hidden tests (task <span class="mono">{{ source.task }}</span>). The benchmark gives the agent the issue's text without its number, so the run calls it #0 and the draft names no issue. The issue's text and the code in the diff come from <a href="{{ source.repo_url }}">{{ source.repository }}</a> ({{ source.licence }} licence).</p>
+    </div>
+    {% elif replay and replay.kind == "demo" %}
+    <div class="notes">
+      <p class="notice"><strong>The bundled demo issue,</strong> on <a href="{{ demo_repo }}">a small package with a seeded bug</a> written for this project, solved by a real model, not the scripted stand-in.</p>
+    </div>
+    {% endif %}
     {% if stand_in or sandbox == "local" %}
     <div class="notes">
       {% if stand_in %}<p class="notice"><strong>Model: scripted stand-in.</strong> It calls no model: it replays a fixed fix for the demo issue. The MCP servers, the sandbox and the verdict are real.</p>{% endif %}
@@ -242,7 +263,7 @@
       <div class="head"><h2 style="margin: 0">Change sheet</h2></div>
       <div class="cells">
         <div class="cell wide"><span class="label">Issue</span><span class="value">{% if run.issue_number %}#{{ run.issue_number }} {% endif %}{{ run.issue_title }}</span></div>
-        <div class="cell"><span class="label">Repository</span><span class="value">{{ run.repository }}</span></div>
+        <div class="cell"><span class="label">Repository</span><span class="value">{% if source %}<a href="{{ source.repo_url }}">{{ run.repository }}</a>{% else %}{{ run.repository }}{% endif %}</span></div>
         <div class="cell"><span class="label">Base commit</span><span class="value">{{ (run.base_commit or "—")[:12] }}</span></div>
         <div class="cell"><span class="label">Model</span><span class="value">{% if stand_in %}scripted stand-in{% else %}{{ config.model or (run.provider ~ ":" ~ run.model) }}{% endif %}</span></div>
         <div class="cell"><span class="label">Effort</span><span class="value">{{ config.effort or "—" }}</span></div>
@@ -256,4 +277,4 @@
   </aside>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ link('/static/live.js') }}" defer></script>{% endblock %}
+{% block scripts %}{% if not replay %}<script src="{{ link('/static/live.js') }}" defer></script>{% endif %}{% endblock %}

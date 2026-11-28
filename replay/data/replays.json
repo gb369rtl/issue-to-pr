@@ -1,0 +1,13 @@
+{
+  "about": "Which recorded runs the replay shows, in this order, and where each benchmark issue came from. The runs are in runs/, copied with `issue-to-pr replay add-run`; SWE-rebench's grades are in hidden-tests.json, added with `issue-to-pr replay add-grade`. Issue numbers, fixes and licences were read from GitHub on 2026-11-28.",
+  "project": {"repository": "https://github.com/gb369rtl/issue-to-pr"},
+  "form": {"run": "20261127-174822-3ff714", "docker": "Docker Engine 29.10.1"},
+  "runs": [
+    {"run": "20261127-183457-96e71a", "kind": "swe-rebench", "task": "geopython__pygeoapi-2338", "repository": "geopython/pygeoapi", "issue": 2328, "fix_pr": 2338, "licence": "MIT"},
+    {"run": "20261127-184752-26ee32", "kind": "swe-rebench", "task": "cs-si__eodag-2176", "repository": "CS-SI/eodag", "issue": 2170, "fix_pr": 2176, "licence": "Apache-2.0"},
+    {"run": "20261127-190156-9dc4b8", "kind": "swe-rebench", "task": "graphistry__pygraphistry-1277", "repository": "graphistry/pygraphistry", "issue": 1273, "fix_pr": 1277, "licence": "BSD-3-Clause"},
+    {"run": "20261127-191546-ea4a43", "kind": "swe-rebench", "task": "sigma67__ytmusicapi-909_interface", "repository": "sigma67/ytmusicapi", "issue": 858, "fix_pr": 909, "licence": "MIT"},
+    {"run": "20261127-194113-6f668b", "kind": "swe-rebench", "task": "huggingface__huggingface_hub-4056", "repository": "huggingface/huggingface_hub", "issue": 4050, "fix_pr": 4056, "licence": "Apache-2.0"},
+    {"run": "20261127-174822-3ff714", "kind": "demo"}
+  ]
+}

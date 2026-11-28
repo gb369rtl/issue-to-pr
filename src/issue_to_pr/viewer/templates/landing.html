@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set nav = "home" %}
+{% block title %}issue-to-pr · recorded runs, replayed{% endblock %}
+{% block body %}
+<header class="page-head">
+  <div>
+    <h1>issue-to-pr: recorded runs, replayed</h1>
+    <p class="lede">A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code in a locked-down container with no network, and counts a fix only when the runner itself has checked it in a fresh container: the new test fails without the change and passes with it, and the rest of the suite is no worse. A fix that edits an existing test is held for a person's review. These pages are real runs with {{ numbers.bench.model if numbers.bench else "a real model" }}, recorded and replayed in the app's own pages; nothing here is live.</p>
+  </div>
+  <a class="button" href="{{ link('/') }}">Open the register</a>
+</header>
+
+<section aria-labelledby="h-problem">
+  <h2 id="h-problem">The problem</h2>
+  <p class="lede">Agent pull requests that pass the tests still often should not be merged: maintainers reviewing grader-passing agent patches would have merged about half. A model can also rewrite a test until a wrong fix passes, and untrusted issue text can steer it. issue-to-pr answers with a reproducing test checked by the runner, a review hold on edited tests, and a sandbox that only lets the patch out. <a href="{{ links.problem }}">The problem, with its sources</a>.</p>
+</section>
+
+<section aria-labelledby="h-replays">
+  <h2 id="h-replays">The replays</h2>
+  {% if numbers.bench %}
+  <p class="lede">Five real issues from <a href="https://swe-rebench.com/">SWE-rebench</a>, each from a different public repository, run by {{ numbers.bench.model }} at {{ numbers.bench.effort }} effort on {{ numbers.bench.recorded }}. The runner's verdict comes from the agent's own reproducing test and the repository's suite; SWE-rebench then graded each patch with the tests from the maintainers' own fix, which the agent never saw. Both are shown for every issue.</p>
+  {% endif %}
+  <table class="register replays">
+    <thead><tr><th scope="col">Issue</th><th scope="col">Repository</th><th scope="col">Runner's verdict</th><th scope="col">Hidden tests</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Cost</th></tr></thead>
+    <tbody>
+    {% for r in replays %}{% set row = rows[r.id] %}{% set src = sources[r.id] %}{% set g = grades[r.id] %}
+      <tr>
+        <td data-label="Issue" class="wrap"><span><a href="{{ link('/runs/' ~ r.id) }}">{{ r.run.issue_title }}</a>{% if src %} <a class="hint-inline" href="{{ src.issue_url }}">{{ src.repository }}#{{ src.issue }}</a>{% else %} <span class="hint-inline">the bundled demo, #{{ r.run.issue_number }}</span>{% endif %}</span></td>
+        <td data-label="Repository" class="mono repo">{% if src %}<a href="{{ src.repo_url }}">{{ src.owner }}/<wbr>{{ src.name }}</a>{% else %}<a href="{{ links.demo_repo }}">examples/<wbr>demo-repo</a>{% endif %}</td>
+        <td data-label="Runner's verdict" class="nw verdict-{{ row.verdict_state }}">{{ row.verdict }}</td>
+        <td data-label="Hidden tests" class="verdict-{{ 'none' if g.state == 'neutral' else g.state }}"><span><span class="nw">{{ g.short }}</span>{% if g.detail %}<span class="hint-inline detail">{{ g.detail }}</span>{% endif %}</span></td>
+        <td data-label="Duration" class="num nw">{{ row.duration }}</td>
+        <td data-label="Cost" class="num nw">{{ row.cost }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">Each issue opens as the app's change sheet: the steps, the diff, both verdicts and the pull-request draft. Duration is from the run's start to its end, including the sandbox's set-up and a first run of the suite. <a href="{{ link('/runs/new') }}">The New run form</a> is shown with the demo run's settings, disabled.</p>
+</section>
+
+<section aria-labelledby="h-numbers">
+  <h2 id="h-numbers">Measured</h2>
+  <div class="title-block numbers">
+    <div class="cells">
+      {% if numbers.bench %}{% set b = numbers.bench %}
+      <div class="cell"><span class="label">Verified by the runner's own check</span><span class="value">{{ b.verified }} of {{ b.n }}</span></div>
+      <div class="cell"><span class="label">Resolved by SWE-rebench's hidden tests</span><span class="value">{{ b.resolved }} of {{ b.n }} (95% interval {{ b.interval }})</span></div>
+      <div class="cell"><span class="label">Cost, {{ b.n }} issues</span><span class="value">{{ b.cost }} in all, {{ b.per_issue }} an issue, {{ b.per_resolved }} a resolved one</span></div>
+      <div class="cell"><span class="label">Time an issue, median</span><span class="value">{{ b.agent_minutes }} min for the agent; {{ b.wall_minutes }} min in all</span></div>
+      {% endif %}
+      {% if numbers.demo %}{% set d = numbers.demo %}
+      <div class="cell wide"><span class="label">The bundled demo issue, {{ d.model }} at {{ d.effort }} effort</span><span class="value">{{ d.status }} in {{ d.attempts }} attempts, {{ d.tool_calls }} tool calls, {{ d.cost }}, {{ d.agent_seconds }} s for the agent ({{ d.wall }} in all)</span></div>
+      {% endif %}
+    </div>
+  </div>
+  <p class="hint">Five issues are too few for a resolve rate to quote: the gap between the runner's verdict and the hidden tests is the point, and it is why every pull request opens as a draft for a person. Low effort, a $0.65 cap a task, and the tasks predate the model's training cut-off, so these are not leaderboard numbers. <a href="{{ links.results_bench }}">RESULTS.md</a> has the full block, the machine and what is not measured yet; the patches and the harness's grade are in <a href="{{ links.bench_data }}">results/bench-2026-11-27</a>.</p>
+</section>
+
+<section aria-labelledby="h-yourself">
+  <h2 id="h-yourself">Run it yourself</h2>
+  <p class="lede">With Docker and no key, the bundled demo runs with the scripted stand-in, which replays the steps a good agent takes; the MCP servers, the sandbox, the verdict and the pull-request draft are real. Set <code>ANTHROPIC_API_KEY</code> to run Claude Opus 5.5 on your own issues.</p>
+  <pre class="md-source run-yourself">git clone {{ replay.repository }}.git
+cd issue-to-pr
+docker compose up --build
+# then open http://127.0.0.1:8080/</pre>
+  <p class="hint"><a href="{{ replay.quick_start }}">Quick start</a> · <a href="{{ replay.repository }}">the repository</a> · <a href="{{ links.data }}">the recorded data these pages are built from</a></p>
+</section>
+
+<footer class="colophon">
+  <p class="hint">The issues, and the code in each diff, belong to their repositories, linked on each page with their licences; the issue texts are quoted as the agent saw them. Fonts: Martian Mono and Red Hat Text, <a href="{{ link('/static/fonts/OFL-MartianMono.txt') }}">SIL Open Font License</a>. issue-to-pr {{ version }}.</p>
+</footer>
+{% endblock %}

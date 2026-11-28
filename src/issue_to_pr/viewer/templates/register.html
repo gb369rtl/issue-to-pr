@@ -7,7 +7,7 @@
     <h1>Drawing register</h1>
     <p class="lede">Every run of the agent, newest first. Each one opens as a change sheet: what it read, how it reproduced the issue, what it changed and how the runner verified it.</p>
   </div>
-  <a class="button" href="/runs/new">New run</a>
+  <a class="button" href="{{ link('/runs/new') }}">New run</a>
 </header>
 {% if stand_in_only %}
 <p class="notice"><strong>No model key is set.</strong> Runs use the scripted stand-in, which replays a fixed fix for the bundled demo issue. The MCP servers, the sandbox and the verdict are real.</p>
@@ -18,7 +18,7 @@
   <tbody>
   {% for row in runs %}{% set r = row.run %}
     <tr>
-      <td data-label="Run" class="nw"><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a></td>
+      <td data-label="Run" class="nw"><a class="mono" href="{{ link('/runs/' ~ r.id) }}">{{ r.id }}</a></td>
       <td data-label="Issue" class="wrap">{% if r.issue_number %}#{{ r.issue_number }} {% endif %}{{ r.issue_title }}</td>
       <td data-label="Repository" class="mono nw">{{ r.repository }}</td>
       <td data-label="Model" class="mono nw">{{ row.model }}</td>
@@ -32,7 +32,7 @@
 </table>
 {% else %}
 <div class="empty">
-  <p><strong>No runs yet.</strong> Start one from <a href="/runs/new">New run</a>: the bundled demo works with no key and no setup. Runs started with <code>issue-to-pr run</code> or the GitHub App appear here too.</p>
+  <p><strong>No runs yet.</strong> Start one from <a href="{{ link('/runs/new') }}">New run</a>: the bundled demo works with no key and no setup. Runs started with <code>issue-to-pr run</code> or the GitHub App appear here too.</p>
 </div>
 {% endif %}
 {% endblock %}

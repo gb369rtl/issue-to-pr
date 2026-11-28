@@ -5,7 +5,7 @@
 <div class="layout">
   <div class="main">
     <header class="run-head">
-      <p class="mono crumb"><a href="/">Drawing register</a> / {{ run.id }}</p>
+      <p class="mono crumb"><a href="{{ link('/') }}">Drawing register</a> / {{ run.id }}</p>
       <h1>{% if run.issue_number %}#{{ run.issue_number }} {% endif %}{{ run.issue_title }}</h1>
     </header>
 
@@ -15,7 +15,7 @@
       </p>
       {% if verdict.text %}<p class="verdict-text">{{ verdict.text }}</p>{% endif %}
       {% if live and managed %}
-      <form method="post" action="/runs/{{ run.id }}/stop" class="stop">
+      <form method="post" action="{{ link('/runs/' ~ run.id ~ '/stop') }}" class="stop">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="button secondary" type="submit" id="stop"{% if stopping %} disabled{% endif %}>{{ "Stopping after the current step" if stopping else "Stop run" }}</button>
       </form>
@@ -136,7 +136,7 @@
     <section aria-labelledby="h-diff">
       <div class="section-head">
         <h2 id="h-diff">Change</h2>
-        {% if has_patch %}<a href="/runs/{{ run.id }}/change.patch" download>Download .patch</a>{% endif %}
+        {% if has_patch %}<a href="{{ link('/runs/' ~ run.id ~ '/change.patch') }}" download>Download .patch</a>{% endif %}
       </div>
       <div class="diff diff-split">
         <table>
@@ -250,10 +250,10 @@
         <div class="cell"><span class="label">Duration</span><span class="value">{{ "%.0f s" | format(wall) if wall < 120 else "%.1f min" | format(wall / 60) }}{{ " so far" if live else "" }}</span></div>
         <div class="cell"><span class="label">Result</span><span class="value status-{{ run.status }}">{{ run.status | replace("_", " ") }}</span></div>
         <div class="cell"><span class="label">Pull request</span><span class="value">{% if run.pr_url %}<a href="{{ run.pr_url }}">{{ run.pr_url.rsplit("/", 1)[-1] }}</a>{% elif draft.kind == "pull_request" %}<a href="#h-draft">draft only</a>{% else %}none{% endif %}</span></div>
-        <div class="cell wide"><span class="label">Run</span><span class="value">{{ run.id }} · <a href="/runs/{{ run.id }}/trajectory.jsonl">trajectory</a></span></div>
+        <div class="cell wide"><span class="label">Run</span><span class="value">{{ run.id }} · <a href="{{ link('/runs/' ~ run.id ~ '/trajectory.jsonl') }}">trajectory</a></span></div>
       </div>
     </div>
   </aside>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/live.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ link('/static/live.js') }}" defer></script>{% endblock %}

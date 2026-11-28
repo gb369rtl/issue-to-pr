@@ -91,6 +91,8 @@ def create_viewer(
         version=__version__,
         stand_in_only=all(m.stand_in for m in models),
         status_label=lambda s: (s or "").replace("_", " "),
+        # Templates write every link as the app's path, through this; another renderer can map them.
+        link=lambda path: path,
     )
 
     def load(run_id: str) -> tuple[dict, list[dict]]:

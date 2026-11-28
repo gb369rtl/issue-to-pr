@@ -10,7 +10,7 @@
 {% block body %}
 <header class="page-head">
   <div>
-    <p class="mono crumb"><a href="/">Drawing register</a> / new run</p>
+    <p class="mono crumb"><a href="{{ link('/') }}">Drawing register</a> / new run</p>
     <h1>New run</h1>
     <p class="lede">Describe an issue. The agent reproduces it with a failing test and fixes the code in a sandbox. The runner then replays the patch in a fresh copy: only a fix that turns that test from failing to passing, with no new failures, is verified.</p>
   </div>
@@ -22,7 +22,7 @@
 </div>
 {% endif %}
 
-<form method="post" action="/runs" class="request" novalidate>
+<form method="post" action="{{ link('/runs') }}" class="request" novalidate>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="request-layout">
     <div class="request-main">
@@ -151,4 +151,4 @@
   </div>
 </form>
 {% endblock %}
-{% block scripts %}<script src="/static/newrun.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ link('/static/newrun.js') }}" defer></script>{% endblock %}

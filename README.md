@@ -2,6 +2,8 @@
 
 A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool that touches the repository is reached over MCP; the agent's two signals to the runner, `submit` and `give_up`, are the runner's own. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
 
+See it: https://gb369rtl.github.io/issue-to-pr/ (recorded runs, replayed)
+
 ![A verified run: the verdict, the six stages, the test certificate and the change](docs/run.png)
 
 <img src="docs/run-phone.png" alt="A run held for review, on a phone" width="260"> <img src="docs/new-run.png" alt="The New run form" width="560">
@@ -283,7 +285,28 @@ A scripted agent that makes a wrong fix and rewrites two existing expected value
 
 The GitHub tests run on issue, comment and timeline responses recorded from GitHub's REST API (trimmed and anonymised, `tests/fixtures/github`): comments from outside the repository never reach the model, an open pull request or another assignee stops a run before anything is cloned, and the issue is read as it was when the run was asked for. A repository's own check that a fix breaks, and a call to `json.dumpz` in a helper no test reaches, each fail the verdict in both sandboxes.
 
+The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that every page carries the replay band, that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
+
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
+
+## The replay pages
+
+[gb369rtl.github.io/issue-to-pr](https://gb369rtl.github.io/issue-to-pr/) shows real recorded runs in the app's own pages, with no server behind them: the five SWE-rebench issues of [2026-11-27](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55), each with the runner's verdict and SWE-rebench's hidden-test result side by side, and the bundled demo issue solved by Claude Opus 5.5. Every page carries a band saying it is a recording replayed, not live; the New run form is shown with the demo run's settings, disabled.
+
+The site is built from `replay/data/` by the same templates and functions as the web app, with every link made relative so it works under any path:
+
+```
+uv run issue-to-pr replay build --out _site        # writes the site and checks every link and asset in it
+python -m http.server -d _site 8080                # to look at it locally
+```
+
+| File | What it holds | How it got there |
+|---|---|---|
+| `replay/data/replays.json` | which runs to show, in order; each benchmark issue's public issue, the maintainers' fix and the repository's licence; which run the form shows | written by hand |
+| `replay/data/runs/<run id>.json` | a run and its steps, as the run store holds them | `issue-to-pr replay add-run --db <runs.sqlite3> --run <id>` |
+| `replay/data/hidden-tests.json` | SWE-rebench's grade of each benchmark patch: resolved or not, and which hidden tests failed | `issue-to-pr replay add-grade --report <harness log>/<task>/report.json` |
+
+`.github/workflows/pages.yml` builds and publishes the site on every push to `main`. To replay new recordings, add the runs and their grades with the two commands above, list them in `replays.json`, and push.
 
 ## Layout
 
@@ -299,8 +322,10 @@ src/issue_to_pr/
   github/        App authentication, REST calls, webhook, worker, PR and comment text
   bench/         task fetching and sampling, runs, grading, statistics, report
   viewer/        the web app: New run form and run queue (service.py), routes (app.py), the change
-                 sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts
+                 sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts,
+                 and the static replay of recorded runs (replay.py)
   llm/           one interface over Anthropic, OpenAI, Gemini and OpenRouter (vendored)
+replay/data/     the recorded runs the replay pages are built from
 ```
 
 ## Departures from the design
@@ -333,6 +358,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | Run store: runs and steps | The run is stored from the first second, before the image builds, with its setup as steps in zone A (the issue as the model saw it, the image, the baseline) and the exact verified patch | So a run is visible while its image builds, and the trajectory holds the prompt text the model was given. |
 | A label starts a run | A label starts a run unless an open pull request already references the issue or someone else is assigned; then the issue gets a comment and the run is recorded as not started | Duplicates were the second-largest reason agent pull requests went unmerged (23% of 600 in Ehsani et al., 2026). |
 | Limits end a run | A person can also stop a run from the viewer; it ends as "stopped" at its next step | A run started from a browser needs a way to be called off. |
+| — | Static replay pages of recorded runs on GitHub Pages, built from `replay/data/` by the viewer's own templates | The build server is temporary and the project runs code, so it is not offered live to strangers; a replay shows real runs with nothing to keep running. |
 
 ## Status
 

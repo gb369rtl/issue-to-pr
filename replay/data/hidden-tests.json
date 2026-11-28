@@ -1,0 +1,7 @@
+{
+"cs-si__eodag-2176":{"resolved":false,"patch_applied":true,"fail_to_pass":{"passed":0,"failed":["tests/units/test_search_plugins.py::TestSearchPluginStacSearch::test_plugins_search_stacsearch_discover_queryables_no_pattern_propagation"]},"pass_to_pass":{"passed":123,"failed":[]}},
+"geopython__pygeoapi-2338":{"resolved":true,"patch_applied":true,"fail_to_pass":{"passed":5,"failed":[]},"pass_to_pass":{"passed":40,"failed":[]}},
+"graphistry__pygraphistry-1277":{"resolved":true,"patch_applied":true,"fail_to_pass":{"passed":2,"failed":[]},"pass_to_pass":{"passed":628,"failed":[]}},
+"huggingface__huggingface_hub-4056":{"resolved":false,"patch_applied":true,"fail_to_pass":{"passed":0,"failed":["tests/test_utils_tqdm.py::TestCreateProgressBarCustomClass::test_custom_tqdm_class_not_disabled_in_non_tty","tests/test_utils_tqdm.py::TestCreateProgressBarCustomClass::test_custom_tqdm_class_ignores_hf_disable_signal"]},"pass_to_pass":{"passed":18,"failed":["tests/test_utils_tqdm.py::TestCreateProgressBarCustomClass::test_custom_tqdm_class_no_name_kwarg"]}},
+"sigma67__ytmusicapi-909_interface":{"resolved":false,"patch_applied":true,"fail_to_pass":{"passed":24,"failed":["tests/mixins/test_playlists.py::TestPlaylists::test_get_playlist_audiobook[OLAK5uy_ksLYkcnrOSKYl62uxB3ga2zfBZfCuvnJ4]"]},"pass_to_pass":{"passed":0,"failed":[]}}
+}

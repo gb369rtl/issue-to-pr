@@ -210,8 +210,11 @@ class RunStore:
         run = self.run(run_id)
         if run is None:
             raise KeyError(run_id)
-        with out.open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps({"type": "run", **run}) + "\n")
-            for step in self.steps(run_id):
-                fh.write(json.dumps({"type": "step", **step}) + "\n")
+        out.write_text(trajectory_text(run, self.steps(run_id)), encoding="utf-8", newline="\n")
         return out
+
+
+def trajectory_text(run: dict[str, Any], steps: list[dict[str, Any]]) -> str:
+    """A run and its steps as JSON Lines: one header line, then one line per step."""
+    lines = [json.dumps({"type": "run", **run})] + [json.dumps({"type": "step", **step}) for step in steps]
+    return "\n".join(lines) + "\n"

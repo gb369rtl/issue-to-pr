@@ -8,6 +8,8 @@
 **/*.pyc
 **/*.egg-info
 runs
+replay
+_site
 bench
 docs
 tests

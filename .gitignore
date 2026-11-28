@@ -14,7 +14,7 @@ wheels/
 .ruff_cache/
 
 # Run artefacts
-runs/
+/runs/
 *.sqlite3
 
 # Secrets never belong in the repo
@@ -27,3 +27,6 @@ runs/
 bench/tasks/
 bench/runs/
 bench/review/
+
+# The replay site, built by `issue-to-pr replay build`
+/_site/

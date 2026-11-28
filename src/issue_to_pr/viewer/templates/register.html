@@ -7,23 +7,28 @@
     <h1>Drawing register</h1>
     <p class="lede">Every run of the agent, newest first. Each one opens as a change sheet: what it read, how it reproduced the issue, what it changed and how the runner verified it.</p>
   </div>
-  <a class="button" href="/runs/new">New run</a>
+  <a class="button" href="{{ link('/runs/new') }}">New run</a>
 </header>
+{% if replay and bench %}
+<p class="notice"><strong>Two verdicts for each benchmark issue.</strong> The runner's own check ran during the run: the agent's reproducing test fails before the change and passes after it, and the suite has no new failures. It passed {{ bench.verified }} of {{ bench.n }}. SWE-rebench's hidden tests, from the maintainers' own fix and never shown to the agent, were run afterwards. They resolved {{ bench.resolved }} of {{ bench.n }}.</p>
+{% endif %}
 {% if stand_in_only %}
 <p class="notice"><strong>No model key is set.</strong> Runs use the scripted stand-in, which replays a fixed fix for the bundled demo issue. The MCP servers, the sandbox and the verdict are real.</p>
 {% endif %}
 {% if runs %}
 <table class="register">
-  <thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Repository</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Verdict</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Cost</th></tr></thead>
+  <thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Repository</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Verdict</th>{% if grades %}<th scope="col">Hidden tests</th>{% endif %}<th scope="col" class="num">Duration</th><th scope="col" class="num">Cost</th></tr></thead>
   <tbody>
   {% for row in runs %}{% set r = row.run %}
     <tr>
-      <td data-label="Run" class="nw"><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a></td>
-      <td data-label="Issue" class="wrap">{% if r.issue_number %}#{{ r.issue_number }} {% endif %}{{ r.issue_title }}</td>
-      <td data-label="Repository" class="mono nw">{{ r.repository }}</td>
+      <td data-label="Run" class="nw"><a class="mono" href="{{ link('/runs/' ~ r.id) }}">{{ r.id }}</a></td>
+      {% set src = (sources or {}).get(r.id) %}
+      <td data-label="Issue" class="wrap">{% if src %}<span>{{ r.issue_title }} <a class="hint-inline" href="{{ src.issue_url }}">{{ src.repository }}#{{ src.issue }}</a></span>{% else %}{% if r.issue_number %}#{{ r.issue_number }} {% endif %}{{ r.issue_title }}{% endif %}</td>
+      {% if src %}<td data-label="Repository" class="mono repo"><a href="{{ src.repo_url }}">{{ src.owner }}/<wbr>{{ src.name }}</a></td>{% else %}<td data-label="Repository" class="mono nw">{{ r.repository }}</td>{% endif %}
       <td data-label="Model" class="mono nw">{{ row.model }}</td>
       <td data-label="Status" class="nw status-{{ r.status }}">{{ status_label(r.status) }}</td>
       <td data-label="Verdict" class="nw verdict-{{ row.verdict_state }}"{% if row.verdict_detail %} title="{{ row.verdict_detail }}"{% endif %}>{{ row.verdict }}</td>
+      {% if grades %}{% set g = grades.get(r.id) %}<td data-label="Hidden tests" class="verdict-{{ 'none' if g.state == 'neutral' else g.state }}"><span><span class="nw">{{ g.short }}</span>{% if g.detail %}<span class="hint-inline detail">{{ g.detail }}</span>{% endif %}</span></td>{% endif %}
       <td data-label="Duration" class="num nw">{{ row.duration }}</td>
       <td data-label="Cost" class="num nw">{{ row.cost }}</td>
     </tr>
@@ -32,7 +37,7 @@
 </table>
 {% else %}
 <div class="empty">
-  <p><strong>No runs yet.</strong> Start one from <a href="/runs/new">New run</a>: the bundled demo works with no key and no setup. Runs started with <code>issue-to-pr run</code> or the GitHub App appear here too.</p>
+  <p><strong>No runs yet.</strong> Start one from <a href="{{ link('/runs/new') }}">New run</a>: the bundled demo works with no key and no setup. Runs started with <code>issue-to-pr run</code> or the GitHub App appear here too.</p>
 </div>
 {% endif %}
 {% endblock %}

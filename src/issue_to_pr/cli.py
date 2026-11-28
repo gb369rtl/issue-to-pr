@@ -2,6 +2,7 @@
 
     issue-to-pr serve [--repos PATH ...]          # the UI: start runs, follow them, read the verdict
     issue-to-pr run --repo PATH --issue-file ISSUE.md [--model anthropic:claude-opus-5-5]
+    issue-to-pr replay build --out _site          # recorded runs as static pages, no server
 """
 
 from __future__ import annotations
@@ -190,6 +191,39 @@ def cmd_bench_review_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replay_build(args: argparse.Namespace) -> int:
+    from .viewer.replay import ReplayError, build_site
+
+    try:
+        written = build_site(args.out, data_dir=args.data)
+    except ReplayError as exc:
+        print(f"issue-to-pr replay: {exc}", file=sys.stderr)
+        return 1
+    pages = [p for p in written if p.suffix == ".html"]
+    size = sum(p.stat().st_size for p in written)
+    print(f"{len(pages)} pages, {len(written)} files, {size / 1024:.0f} KB -> {args.out}; every link checked")
+    return 0
+
+
+def cmd_replay_add_run(args: argparse.Namespace) -> int:
+    from .viewer.replay import ReplayError, add_run
+
+    try:
+        for run_id in args.run:
+            print(add_run(RunStore(args.db), run_id, data_dir=args.data))
+    except ReplayError as exc:
+        print(f"issue-to-pr replay: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_replay_add_grade(args: argparse.Namespace) -> int:
+    from .viewer.replay import add_grade
+
+    print(add_grade(args.report, data_dir=args.data))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="issue-to-pr", description="Turn an issue into a tested fix.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -275,6 +309,23 @@ def main(argv: list[str] | None = None) -> int:
     rscore = bench.add_parser("review-score", help="unblind a filled review sheet and print merge rates")
     rscore.add_argument("--review", type=Path, default=Path("bench/review"))
     rscore.set_defaults(func=cmd_bench_review_score)
+
+    replay = sub.add_parser("replay", help="recorded runs as a static site: add runs and grades, then build").add_subparsers(
+        dest="step", required=True)
+    rbuild = replay.add_parser("build", help="render replay/data as static HTML and check every link")
+    rbuild.add_argument("--data", type=Path, default=Path("replay/data"))
+    rbuild.add_argument("--out", type=Path, default=Path("_site"))
+    rbuild.set_defaults(func=cmd_replay_build)
+    radd = replay.add_parser("add-run", help="copy runs out of a run store into replay/data/runs")
+    radd.add_argument("--db", type=Path, default=DEFAULT_DB)
+    radd.add_argument("--run", action="append", required=True, help="a run id; repeat for several")
+    radd.add_argument("--data", type=Path, default=Path("replay/data"))
+    radd.set_defaults(func=cmd_replay_add_run)
+    rgrade = replay.add_parser("add-grade", help="add the SWE-rebench harness's per-task reports to replay/data")
+    rgrade.add_argument("--report", type=Path, action="append", required=True,
+                        help="a report.json from the harness's run_evaluation logs; repeat for several")
+    rgrade.add_argument("--data", type=Path, default=Path("replay/data"))
+    rgrade.set_defaults(func=cmd_replay_add_grade)
     args = parser.parse_args(argv)
     return args.func(args)
 

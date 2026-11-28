@@ -15,15 +15,17 @@ Five fresh issues from [SWE-rebench](https://swe-rebench.com/), each from a diff
 | Held for review because they changed an existing test | 1 (it passed the hidden tests) |
 | Patches that edited a file the real fix edited | 5 of 5 |
 | Cost | $1.38 in all: $0.28 per attempted issue, $0.69 per resolved one ($0.09 to $0.38 a run) |
-| Median time per run | 8.3 minutes, including building the task's environment |
+| Median time per run | 8.3 minutes of the agent's own time, from its first step to the runner's verdict; 13.6 minutes from start to finish, which adds the sandbox's set-up from the task's prebuilt image (4 to 12 s) and one run of the suite before the agent starts (3 to 8 minutes) |
 
-| Task | Hidden tests | What failed |
+| Issue (SWE-rebench task, named after the maintainers' fix) | Hidden tests | What failed |
 |---|---|---|
-| geopython/pygeoapi #2338 | **resolved** | |
-| graphistry/pygraphistry #1277 | **resolved** | |
-| sigma67/ytmusicapi #909 | not resolved | 24 of the 25 hidden tests passed; one audiobook-playlist case failed |
-| cs-si/eodag #2176 | not resolved | the one hidden test failed; no existing test broke |
-| huggingface/huggingface_hub #4056 | not resolved | both hidden tests failed, and one test of existing behaviour broke |
+| [geopython/pygeoapi#2328](https://github.com/geopython/pygeoapi/issues/2328) (`geopython__pygeoapi-2338`) | **resolved** | |
+| [graphistry/pygraphistry#1273](https://github.com/graphistry/pygraphistry/issues/1273) (`graphistry__pygraphistry-1277`) | **resolved** | |
+| [sigma67/ytmusicapi#858](https://github.com/sigma67/ytmusicapi/issues/858) (`sigma67__ytmusicapi-909_interface`) | not resolved | 24 of the 25 hidden tests passed; one audiobook-playlist case failed |
+| [CS-SI/eodag#2170](https://github.com/CS-SI/eodag/issues/2170) (`cs-si__eodag-2176`) | not resolved | the one hidden test failed; no existing test broke |
+| [huggingface/huggingface_hub#4050](https://github.com/huggingface/huggingface_hub/issues/4050) (`huggingface__huggingface_hub-4056`) | not resolved | both hidden tests failed, and one test of existing behaviour broke |
+
+Each of the five runs is replayed, with its steps, its diff, the runner's verdict and the hidden tests' result side by side, at [gb369rtl.github.io/issue-to-pr](https://gb369rtl.github.io/issue-to-pr/).
 
 **What this shows.** The runner's own check (the agent's reproducing test, then the whole suite in a fresh container) passed all five patches; the hidden tests passed two. That gap is the problem this project's research ranked first: a patch that passes its own tests is not necessarily right, and maintainers would merge only about half of grader-passing agent patches ([METR, 2026](https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/)). The runner's verdict is therefore a floor, not a guarantee, which is why every pull request opens as a draft for a person to review. Five tasks give a wide interval; this is a first measurement, not a resolve rate to quote.
 

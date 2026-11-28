@@ -184,16 +184,10 @@ def create_viewer(
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
     def sheet(request: Request, run_id: str):
         run, steps = load(run_id)
-        ctx = build_sheet(run, steps)
-        ctx["split"] = side_by_side(ctx["diff"])
-        draft = draft_for(run, steps, ctx["sandbox"])
-        ctx["draft"] = draft
-        ctx["draft_html"] = render_markdown(draft.body) if draft.body else ""
+        ctx = sheet_context(run, steps)
         ctx["managed"] = manager.is_managed(run_id)
         ctx["stopping"] = manager.stopping(run_id)
         ctx["ahead"] = manager.queued_ahead(run_id)
-        ctx["has_patch"] = bool(ctx["result"].get("patch") or ctx["result"].get("diff"))
-        ctx["wall"] = ((run.get("finished_at") or time.time()) - run["created_at"])
         return templates.TemplateResponse(request, "run.html", ctx)
 
     @app.get("/runs/{run_id}/events")
@@ -239,6 +233,18 @@ def create_viewer(
         return response
 
     return app
+
+
+def sheet_context(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """What run.html draws for a stored run, apart from the controls of a run this server is running."""
+    ctx = build_sheet(run, steps)
+    ctx["split"] = side_by_side(ctx["diff"])
+    draft = draft_for(run, steps, ctx["sandbox"])
+    ctx["draft"] = draft
+    ctx["draft_html"] = render_markdown(draft.body) if draft.body else ""
+    ctx["has_patch"] = bool(ctx["result"].get("patch") or ctx["result"].get("diff"))
+    ctx["wall"] = ((run.get("finished_at") or time.time()) - run["created_at"])
+    return ctx
 
 
 def allowed_hosts_for(host: str) -> list[str]:

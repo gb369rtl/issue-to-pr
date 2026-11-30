@@ -1,0 +1,847 @@
+"""The GitHub Action: a labelled issue becomes a draft pull request, or a comment, in the repository's own workflow.
+
+    - uses: gb369rtl/issue-to-pr@main
+      with:
+        anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+
+action.yml runs `issue-to-pr action` on the runner. The run is the product's own: the issue
+read as it was when it was labelled (comments only from people the repository trusts), the
+Docker sandbox with no network and no token, the agent's tools over MCP, and the verdict
+computed in a fresh container. What this module adds is the Action's side of it:
+
+- the event and the inputs, checked before anything runs;
+- the user's key: taken out of the process environment at once, so no subprocess (git,
+  docker, the MCP servers) inherits it; checked with GET /v1/models, which costs nothing;
+  sent only to Anthropic; never written, logged or posted. Every line this module writes
+  or sends also goes through a redactor, as a second guard;
+- the cap: Budget(stop_before_cap=True), so the run stops before a call would pass it;
+- the comments: one when it starts, one when it ends (the pull request, or why it stopped
+  in one plain sentence), and the label removed so that adding it again starts a new run;
+- the branch issue-to-pr/issue-N, one per issue, never the default branch;
+- the job summary, the step outputs, and the run's trajectory for the artifact upload.
+
+Untrusted text (the issue, the model's words, tool output) can reach the log, so workflow
+commands are switched off with ::stop-commands:: while the run prints, and switched back on
+only for this module's own annotations at the end.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import re
+import secrets as pysecrets
+import sys
+import tempfile
+import tomllib
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TextIO
+
+import httpx
+
+from .. import __version__
+from ..agent.runner import Budget
+from ..errors import friendly_error, root_cause
+from ..orchestrate import Outcome, solve_issue
+from ..review import describe
+from ..sandbox.docker import docker_status
+from ..store import RunStore, trajectory_text
+from .api import API, GitHub, GitHubError, new_client
+from .preflight import blockers, skip_comment
+from .text import failure_comment, pr_body, pr_title, quoted
+from .worker import Job, _git, _git_env, issue_from_github, push_fix
+from .workflow import (
+    DEFAULT_EFFORT,
+    DEFAULT_LABEL,
+    DEFAULT_MODEL,
+    EFFORTS,
+    MODELS,
+    SECRET,
+    label_problem,
+)
+
+ANTHROPIC_API = "https://api.anthropic.com"
+BRANCH_PREFIX = "issue-to-pr/issue-"
+BOT_LOGIN = "github-actions[bot]"
+BOT_AUTHOR = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
+DEFAULT_PYTHON = "3.14"  # for repositories that do not say; a year old, so most packages have wheels for it
+CONSOLE = "https://console.anthropic.com/"
+SETTING = ("Settings → Actions → General → Workflow permissions → "
+           "\"Allow GitHub Actions to create and approve pull requests\"")
+TEST_REQUIREMENTS = ("requirements-dev.txt", "requirements_dev.txt", "dev-requirements.txt", "requirements-test.txt",
+                     "requirements_test.txt", "requirements-tests.txt", "test-requirements.txt")
+TEST_EXTRAS = ("test", "tests", "testing", "dev")
+SKIP_DIRS = {".git", ".venv", "venv", "env", "node_modules", "build", "dist", ".tox", ".nox", "site-packages"}
+
+
+# ---------------------------------------------------------------- configuration
+
+
+@dataclass(frozen=True)
+class Secrets:
+    """The two credentials, held in this object only. repr() never shows them."""
+
+    anthropic_key: str = field(repr=False)
+    github_token: str = field(repr=False)
+
+
+def take_secrets(environ: MutableMapping[str, str] = os.environ) -> Secrets:
+    """Read the key and the token and remove them (and their usual names) from the environment.
+
+    After this, nothing this process starts can inherit them: git gets the token only in the
+    header variables it is given, and Docker and the MCP servers never get either.
+    """
+    key = (environ.pop("ITP_ANTHROPIC_API_KEY", "") or "").strip()
+    key_fallback = (environ.pop("ANTHROPIC_API_KEY", "") or "").strip()
+    environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+    token = (environ.pop("ITP_GITHUB_TOKEN", "") or "").strip()
+    token_fallback = (environ.pop("GITHUB_TOKEN", "") or "").strip()
+    return Secrets(key or key_fallback, token or token_fallback)
+
+
+@dataclass(frozen=True)
+class Inputs:
+    label: str = DEFAULT_LABEL
+    model: str = DEFAULT_MODEL
+    effort: str = DEFAULT_EFFORT
+    max_usd: float = 0.50
+    attempts: int = 3
+    max_minutes: float = 20.0
+    test_command: str = ""
+    install_command: str = ""
+    python_version: str = ""
+    draft: bool = True
+
+    @property
+    def model_name(self) -> str:
+        return MODELS.get(self.model, self.model)
+
+
+def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
+    """The action's inputs (action.yml passes them as ITP_* variables), and a sentence for each bad one."""
+    def get(name: str, default: str) -> str:
+        value = environ.get(name)
+        return default if value is None or value.strip() == "" else value.strip()
+
+    problems: list[str] = []
+    label = get("ITP_LABEL", DEFAULT_LABEL)
+    if label_problem(label):
+        problems.append(f"the `label` input {label!r} is not a label name it can match safely")
+    model = get("ITP_MODEL", DEFAULT_MODEL).removeprefix("anthropic:")
+    if model not in MODELS:
+        problems.append(f"the `model` input is `{model}`; it must be one of " + ", ".join(f"`{m}`" for m in MODELS)
+                        + " (the cost cap needs a known price)")
+    effort = get("ITP_EFFORT", DEFAULT_EFFORT).lower()
+    if effort not in EFFORTS:
+        problems.append(f"the `effort` input is `{effort}`; it must be one of " + ", ".join(EFFORTS))
+
+    def number(name: str, default: str, low: float, high: float, what: str) -> float:
+        raw = get(name, default).removeprefix("$")
+        try:
+            value = float(raw)
+        except ValueError:
+            value = float("nan")
+        if not low <= value <= high:
+            problems.append(f"the `{what}` input is `{raw}`; it must be a number from {low:g} to {high:g}")
+            return float(default)
+        return value
+
+    max_usd = number("ITP_MAX_USD", "0.50", 0.01, 50, "max-usd")
+    attempts = int(number("ITP_ATTEMPTS", "3", 1, 5, "attempts"))
+    max_minutes = number("ITP_MAX_MINUTES", "20", 1, 120, "max-minutes")
+    test_command = get("ITP_TEST_COMMAND", "")
+    install_command = get("ITP_INSTALL_COMMAND", "")
+    for name, value in (("test-command", test_command), ("install-command", install_command)):
+        if any(ord(c) < 32 for c in value):
+            problems.append(f"the `{name}` input must be one line")
+    python_version = get("ITP_PYTHON_VERSION", "")
+    if python_version and not re.match(r"^3\.\d{1,2}$", python_version):
+        problems.append(f"the `python-version` input is `{python_version}`; give a version such as 3.13")
+    draft = get("ITP_DRAFT", "true").lower() not in ("false", "no", "0")
+    return Inputs(label, model, effort, max_usd, attempts, max_minutes, test_command, install_command,
+                  python_version, draft), problems
+
+
+@dataclass(frozen=True)
+class Context:
+    """Where the run is: the event, the repository and the runner's paths, from GitHub's own variables."""
+
+    repository: str  # owner/name
+    event_name: str
+    event: dict[str, Any]
+    api_url: str = API
+    server_url: str = "https://github.com"
+    run_url: str = ""
+    workdir: Path = Path(tempfile.gettempdir()) / "issue-to-pr"
+    output_path: Path | None = None
+    summary_path: Path | None = None
+    anthropic_url: str = ANTHROPIC_API
+
+    @property
+    def owner(self) -> str:
+        return self.repository.split("/", 1)[0]
+
+    @property
+    def name(self) -> str:
+        return self.repository.split("/", 1)[-1]
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str]) -> Context:
+        event_path = environ.get("GITHUB_EVENT_PATH")
+        event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path and Path(event_path).is_file() else {}
+        server = environ.get("GITHUB_SERVER_URL") or "https://github.com"
+        repository = environ.get("GITHUB_REPOSITORY") or ""
+        run_id = environ.get("GITHUB_RUN_ID")
+        run_url = f"{server}/{repository}/actions/runs/{run_id}" if repository and run_id else ""
+        temp = Path(environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+
+        def path(name: str) -> Path | None:
+            return Path(environ[name]) if environ.get(name) else None
+
+        return cls(repository=repository, event_name=environ.get("GITHUB_EVENT_NAME") or "", event=event,
+                   api_url=environ.get("GITHUB_API_URL") or API, server_url=server, run_url=run_url,
+                   workdir=temp / "issue-to-pr", output_path=path("GITHUB_OUTPUT"),
+                   summary_path=path("GITHUB_STEP_SUMMARY"),
+                   anthropic_url=(environ.get("ANTHROPIC_BASE_URL") or ANTHROPIC_API).rstrip("/"))
+
+
+def route(event_name: str, event: dict[str, Any], label: str) -> str | None:
+    """Why this event does not start a run, or None when it does."""
+    if event_name != "issues" or event.get("action") != "labeled":
+        return f"the event is `{event_name}` `{event.get('action', '')}`; a run starts on `issues` `labeled`"
+    added = (event.get("label") or {}).get("name")
+    if added != label:
+        return f"the label added was {added!r}, not {label!r}"
+    issue = event.get("issue") or {}
+    if not issue.get("number"):
+        return "the event has no issue"
+    if "pull_request" in issue:
+        return "a label on a pull request is not a trigger"
+    if (event.get("sender") or {}).get("type") == "Bot":
+        return "the label was added by a bot"
+    return None
+
+
+# ---------------------------------------------------------------- the repository: tests, install, Python
+
+
+def _pyproject(root: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def _has_test_files(root: Path, limit: int = 4000) -> bool:
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        for name in filenames:
+            seen += 1
+            if name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
+                return True
+            if seen > limit:
+                return False
+    return False
+
+
+def detect_test_command(root: Path, given: str = "") -> tuple[str, str]:
+    """The command that runs the repository's tests, and how it was chosen; ("", why) when there are none."""
+    if given:
+        return given, "from the workflow's `test-command`"
+    pyproject = _pyproject(root)
+    configured = (
+        "pytest" in (pyproject.get("tool") or {})
+        or (root / "pytest.ini").is_file()
+        or (root / "conftest.py").is_file()
+        or any((root / f).is_file() and marker in (root / f).read_text(encoding="utf-8", errors="replace")
+               for f, marker in (("tox.ini", "[pytest]"), ("setup.cfg", "[tool:pytest]")))
+    )
+    if configured or _has_test_files(root):
+        return "python -m pytest", "found in the repository"
+    return "", ("there are no Python tests in the repository (no pytest configuration and no test_*.py files). "
+                "issue-to-pr only proposes a fix it can check with the repository's own tests; if they run another "
+                "way, set `test-command` in the workflow")
+
+
+def detect_install_command(root: Path, given: str = "") -> tuple[str, str]:
+    """How the sandbox installs the repository and its test dependencies, and how that was chosen."""
+    if given:
+        return given, "from the workflow's `install-command`"
+    parts = [f"pip install --no-cache-dir -r {name}" for name in ("requirements.txt", *TEST_REQUIREMENTS)
+             if (root / name).is_file()]
+    pyproject = _pyproject(root)
+    installable = "project" in pyproject or "build-system" in pyproject or (root / "setup.py").is_file() \
+        or (root / "setup.cfg").is_file()
+    if installable:
+        extras = [e for e in TEST_EXTRAS if e in ((pyproject.get("project") or {}).get("optional-dependencies") or {})]
+        groups = [g for g in TEST_EXTRAS if g in (pyproject.get("dependency-groups") or {})]
+        target = "'.[" + ",".join(extras) + "]'" if extras else "."
+        parts.append(f"pip install --no-cache-dir -e {target}" + "".join(f" --group {g}" for g in groups))
+    if not parts:
+        return "true", "nothing to install was found; pytest is in the sandbox already"
+    return " && ".join(parts), "found in the repository"
+
+
+def detect_python(root: Path, given: str = "") -> tuple[str, str]:
+    """The Python version of the sandbox's image (python:<version>-slim-trixie), and how it was chosen."""
+    if given:
+        return given, "from the workflow's `python-version`"
+    pinned = root / ".python-version"
+    if pinned.is_file():
+        m = re.match(r"^\s*(3\.\d{1,2})", pinned.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            return m.group(1), "from .python-version"
+    requires = str((_pyproject(root).get("project") or {}).get("requires-python") or "")
+    m = re.search(r"<\s*3\.(\d{1,2})", requires)
+    if m and int(m.group(1)) - 1 < int(DEFAULT_PYTHON.split(".")[1]):
+        return f"3.{int(m.group(1)) - 1}", f"the newest that requires-python ({requires}) allows"
+    return DEFAULT_PYTHON, "the default"
+
+
+# ---------------------------------------------------------------- the key
+
+
+def _api_message(exc: BaseException) -> str:
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error = body.get("error") if isinstance(body.get("error"), dict) else body
+        if error.get("message"):
+            return str(error["message"])
+    return str(getattr(exc, "message", "") or exc)
+
+
+def anthropic_sentence(exc: BaseException, model: str = "") -> str | None:
+    """Anthropic's error, said plainly, or None if it is not one of Anthropic's."""
+    import anthropic
+
+    exc = root_cause(exc)
+    message = _api_message(exc)[:300]
+    status = getattr(exc, "status_code", None)
+    if isinstance(exc, anthropic.AuthenticationError):
+        return (f"Anthropic rejected the key in the `{SECRET}` secret (401: {message}). Put a current API key "
+                f"from {CONSOLE} in the secret, then add the label again")
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return f"Anthropic refused this key permission for the request (403: {message})"
+    if isinstance(exc, anthropic.BadRequestError) and "credit balance" in message.lower():
+        return (f"the Anthropic account behind the key has no credit left (\"{message}\"). Add credit at "
+                f"{CONSOLE}settings/billing, then add the label again")
+    if isinstance(exc, anthropic.RateLimitError):
+        return ("Anthropic is rate-limiting this key (429) and the retries ran out. Add the label again in a "
+                "minute or two")
+    if isinstance(exc, anthropic.NotFoundError):
+        return f"Anthropic does not offer `{model}` to this key (404: {message})"
+    if isinstance(exc, anthropic.OverloadedError) or status == 529:
+        return "Anthropic's API is overloaded (529) and the retries ran out. Add the label again in a few minutes"
+    if isinstance(exc, anthropic.APIStatusError):
+        return f"Anthropic's API answered {status}: {message}"
+    if isinstance(exc, anthropic.APIConnectionError):
+        return f"the runner could not reach Anthropic's API ({type(exc).__name__}: {message[:200]})"
+    return None
+
+
+def check_key(client: Any, model: str) -> str | None:
+    """Ask Anthropic for its model list with the key: it costs nothing, and proves the key works. None when it does."""
+    try:
+        page = client.models.list(limit=1000)
+    except Exception as exc:  # noqa: BLE001 - every failure becomes a sentence for the issue
+        return anthropic_sentence(exc, model) or f"checking the key with Anthropic failed ({type(exc).__name__})"
+    ids = [getattr(m, "id", "") for m in getattr(page, "data", []) or []]
+    if ids and model not in ids and not getattr(page, "has_more", False):
+        return (f"the key works, but Anthropic does not list `{model}` for it, so the run would fail. "
+                f"Choose another `model` in the workflow")
+    return None
+
+
+def anthropic_client(key: str, base_url: str) -> Any:
+    import anthropic
+
+    return anthropic.Anthropic(api_key=key, base_url=base_url, max_retries=2, timeout=600.0)
+
+
+# ---------------------------------------------------------------- output that cannot carry a secret
+
+
+class Redactor:
+    """Replaces each secret, and the forms it takes in a git header, with ***."""
+
+    def __init__(self, *values: str) -> None:
+        forms: set[str] = set()
+        for value in values:
+            if value and len(value) >= 6:
+                forms.add(value)
+                forms.add(base64.b64encode(f"x-access-token:{value}".encode()).decode())
+        self._forms = sorted(forms, key=len, reverse=True)
+
+    def __call__(self, text: str) -> str:
+        for form in self._forms:
+            text = text.replace(form, "***")
+        return text
+
+
+def _command_data(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+class Log:
+    """Lines for the Actions log, redacted, with workflow commands switched off while untrusted text may pass."""
+
+    def __init__(self, redact: Redactor, stream: TextIO | None = None) -> None:
+        self.redact = redact
+        self.stream = stream or sys.stdout
+        self._token = pysecrets.token_hex(16)
+        self._paused = False
+
+    def line(self, text: str = "") -> None:
+        print(self.redact(text), file=self.stream, flush=True)
+
+    def pause_commands(self) -> None:
+        if not self._paused:
+            print(f"::stop-commands::{self._token}", file=self.stream, flush=True)
+            self._paused = True
+
+    def resume_commands(self) -> None:
+        if self._paused:
+            print(f"::{self._token}::", file=self.stream, flush=True)
+            self._paused = False
+
+    def annotate(self, level: str, text: str) -> None:
+        self.resume_commands()
+        print(f"::{level} title=issue-to-pr::{_command_data(self.redact(text))}", file=self.stream, flush=True)
+
+
+# ---------------------------------------------------------------- the run
+
+
+@dataclass
+class Result:
+    status: str  # ignored | not_started | skipped | pull_request | branch_pushed | commented | error
+    exit_code: int = 0
+    url: str = ""
+    run_id: str = ""
+    cost_usd: float | None = None
+    reason: str = ""
+    summary: str = ""
+
+
+def _money(value: float | None) -> str:
+    return f"${value:.4f}" if value is not None else "not known"
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else (many or one + 's')}"
+
+
+class ActionRun:
+    """One workflow run on one labelled issue."""
+
+    def __init__(
+        self,
+        ctx: Context,
+        inputs: Inputs,
+        secrets: Secrets,
+        problems: list[str] | None = None,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        make_anthropic: Callable[[str, str], Any] = anthropic_client,
+        make_llm: Callable[[Any, str], Any] | None = None,
+        docker_probe: Callable[[], tuple[bool, str]] = docker_status,
+        solve: Callable[..., Any] = solve_issue,
+        stream: TextIO | None = None,
+    ) -> None:
+        self.ctx, self.inputs, self.secrets = ctx, inputs, secrets
+        self.problems = list(problems or [])
+        self.transport = transport
+        self.make_anthropic = make_anthropic
+        self.make_llm = make_llm or self._anthropic_llm
+        self.docker_probe = docker_probe
+        self.solve = solve
+        self.redact = Redactor(secrets.anthropic_key, secrets.github_token)
+        self.log = Log(self.redact, stream)
+        self.gh: GitHub | None = None
+        self.store: RunStore | None = None
+        self.run_id = ""
+        self.patch = ""
+        self.spent = 0.0
+        self.issue_number = int((ctx.event.get("issue") or {}).get("number") or 0)
+
+    # -- small helpers
+
+    @staticmethod
+    def _anthropic_llm(client: Any, model: str) -> Any:
+        from ..llm.anthropic_llm import AnthropicLLM
+
+        return AnthropicLLM(model, client=client)
+
+    @property
+    def label(self) -> str:
+        return self.inputs.label
+
+    def comment(self, body: str) -> None:
+        assert self.gh is not None
+        self.gh.comment(self.issue_number, body)
+
+    def _workflow_line(self) -> str:
+        return f"Workflow run: {self.ctx.run_url}" if self.ctx.run_url else ""
+
+    def describe(self, exc: BaseException) -> str:
+        return anthropic_sentence(exc, self.inputs.model) or friendly_error(exc).rstrip(".")
+
+    def not_started(self, why: str, exit_code: int = 1) -> Result:
+        paragraphs = [f"issue-to-pr did not start on this issue: {why}.", self._workflow_line(),
+                      f"The `{self.label}` label has been removed; add it again once this is fixed."]
+        body = "\n\n".join(p for p in paragraphs if p)
+        self.comment(body)
+        self.log.line(f"not started: {why}")
+        return Result("not_started", exit_code, reason=why, summary=body)
+
+    def on_event(self, kind: str, data: dict[str, Any]) -> None:
+        if kind == "setup":
+            self.log.line(f"  setup   {data.get('name')}: {data.get('summary')}")
+        elif kind == "model":
+            cost = data.get("cost_usd")
+            self.spent += cost or 0.0
+            self.log.line(f"  [{data['seq']:>3}] model   {data.get('summary')}  ({data.get('input_tokens')} in / "
+                          f"{data.get('output_tokens')} out, {_money(cost)}; {_money(self.spent)} of "
+                          f"${self.inputs.max_usd:.2f} so far)")
+        elif kind == "tool":
+            flag = "!" if data.get("is_error") else " "
+            args = json.dumps(data.get("arguments") or {}, ensure_ascii=False)[:100]
+            self.log.line(f"  [{data['seq']:>3}] tool {flag} {data.get('name')} {args}")
+        elif kind == "verify":
+            self.log.line(f"  [{data['seq']:>3}] verify  attempt {data.get('attempt')}: {data.get('summary')}")
+        elif kind == "control":
+            self.log.line(f"  [{data['seq']:>3}] {data.get('name')}")
+
+    # -- the run
+
+    def run(self) -> Result:
+        self.log.line(f"issue-to-pr {__version__}, the GitHub Action")
+        why = route(self.ctx.event_name, self.ctx.event, self.label)
+        if why:
+            self.log.line(f"Nothing to do: {why}.")
+            return Result("ignored", 0, reason=why)
+        if not self.secrets.github_token or not self.ctx.repository:
+            self.log.annotate("error", "No GitHub token or repository: the action must run in a workflow, with "
+                                       "github-token left at its default.")
+            return Result("error", 1, reason="no GitHub token")
+        client = new_client(self.transport, base_url=self.ctx.api_url)
+        self.gh = GitHub(self.ctx.owner, self.ctx.name, self.secrets.github_token, client, redact=self.redact)
+        # From here on the issue's text, the model's words and tool output can reach the log.
+        self.log.pause_commands()
+        result = Result("error", 1)
+        try:
+            result = self._run()
+        except Exception as exc:  # noqa: BLE001 - the issue is told, whatever went wrong
+            sentence = self.describe(exc)
+            self.log.line(f"stopped on an error: {sentence}")
+            result = self._stopped_on_error(sentence)
+        finally:
+            try:
+                self.gh.remove_label(self.issue_number, self.label)
+            except Exception as exc:  # noqa: BLE001 - nothing else to do about it
+                self.log.line(f"could not remove the label: {type(exc).__name__}")
+            self._write_artifact(result)
+            client.close()
+        result.run_id = result.run_id or self.run_id
+        return result
+
+    def _stopped_on_error(self, sentence: str) -> Result:
+        run = self.store.run(self.run_id) if self.store and self.run_id else None
+        cost = run.get("cost_usd") if run else None
+        lines = [f"issue-to-pr stopped without a pull request: {sentence}.", ""]
+        if run is not None:
+            lines += [f"Cost on your Anthropic key: {_money(cost)} (model `{self.inputs.model}`).", ""]
+        if self.ctx.run_url:
+            lines += [self._workflow_line(), ""]
+        lines.append(f"No pull request was opened. The `{self.label}` label has been removed.")
+        body = "\n".join(lines)
+        try:
+            self.comment(body)
+        except Exception as exc:  # noqa: BLE001 - the log still says what happened
+            self.log.line(f"could not comment on the issue: {type(exc).__name__}")
+        return Result("error", 1, run_id=self.run_id, cost_usd=cost, reason=sentence, summary=body)
+
+    def _run(self) -> Result:
+        assert self.gh is not None
+        ctx, inputs, number = self.ctx, self.inputs, self.issue_number
+        title = (ctx.event.get("issue") or {}).get("title") or ""
+        self.log.line(f"Issue #{number} in {ctx.repository}: {title}")
+        if self.problems:
+            return self.not_started("; ".join(self.problems))
+        if not self.secrets.anthropic_key:
+            return self.not_started(
+                f"there is no Anthropic key. Add your key as the repository secret `{SECRET}` (Settings → Secrets "
+                f"and variables → Actions) and pass it to the action as `anthropic-api-key: ${{{{ secrets.{SECRET} }}}}`")
+        docker_ok, docker_detail = self.docker_probe()
+        if not docker_ok:
+            return self.not_started(f"the runner has no Docker ({docker_detail}); run it on `ubuntu-latest`")
+
+        data = self.gh.issue(number)
+        sender = (ctx.event.get("sender") or {}).get("login") or ""
+        found = blockers(data, self.gh.timeline(number), ctx.repository, BOT_LOGIN, also_ok=(sender,))
+        if found:
+            body = skip_comment(found, self.label)
+            self.comment(body)
+            self.log.line("not started: " + "; and ".join(b.sentence for b in found))
+            return Result("skipped", 0, reason="; ".join(b.sentence for b in found), summary=body)
+
+        client = self.make_anthropic(self.secrets.anthropic_key, ctx.anthropic_url)
+        self.log.line(f"Checking the key with Anthropic ({ctx.anthropic_url}/v1/models, free)")
+        problem = check_key(client, inputs.model)
+        if problem:
+            return self.not_started(problem)
+
+        info = self.gh.repository()
+        default_branch = info.get("default_branch") or "main"
+        event_issue = ctx.event.get("issue") or {}
+        snapshot = Job(ctx.owner, ctx.name, number, installation_id=0, trigger="label", requested_by=sender,
+                       requested_at=event_issue.get("updated_at") or "", title=event_issue.get("title") or "",
+                       body=event_issue.get("body") or "")
+        issue = issue_from_github({**data, "number": number}, self.gh.comments(number), snapshot=snapshot)
+
+        ctx.workdir.mkdir(parents=True, exist_ok=True)
+        self.store = RunStore(ctx.workdir / "runs.sqlite3")
+        git_env = _git_env(self.secrets.github_token, ctx.server_url)
+        with tempfile.TemporaryDirectory(prefix="itp-clone-", dir=ctx.workdir) as tmp:
+            clone = Path(tmp) / "repo"
+            self.log.line(f"Cloning {ctx.repository} at {default_branch}")
+            _git(Path(tmp), "clone", "--quiet", "--depth", "1", "--branch", default_branch, info["clone_url"], str(clone),
+                 env=git_env)
+            test_cmd, test_how = detect_test_command(clone, inputs.test_command)
+            if not test_cmd:
+                return self.not_started(test_how)
+            install_cmd, install_how = detect_install_command(clone, inputs.install_command)
+            python, python_how = detect_python(clone, inputs.python_version)
+            self.log.line(f"Tests: {test_cmd} ({test_how}); install: {install_cmd} ({install_how}); "
+                          f"Python {python} ({python_how})")
+            self.run_id = self.store.start_run(repository=ctx.repository, issue_number=number, issue_title=issue.title,
+                                               base_commit="", provider="anthropic", model=inputs.model)
+            self.comment(self._start_text(test_cmd, test_how, python))
+            budget = Budget(max_usd=inputs.max_usd, max_seconds=inputs.max_minutes * 60,
+                            max_attempts=inputs.attempts, stop_before_cap=True)
+            self.log.line(f"Model {inputs.model}, effort {inputs.effort}; cap ${inputs.max_usd:.2f}; "
+                          f"{inputs.attempts} attempts; {inputs.max_minutes:g} minutes")
+            try:
+                outcome: Outcome = asyncio.run(self.solve(
+                    repo=clone, issue=issue, llm=self.make_llm(client, inputs.model), store=self.store,
+                    repository=ctx.repository, budget=budget, test_cmd=test_cmd, install_cmd=install_cmd,
+                    base_image=f"python:{python}-slim-trixie", effort=inputs.effort, on_event=self.on_event,
+                    run_id=self.run_id, describe_error=self.describe,
+                ))
+            except Exception as exc:  # noqa: BLE001 - said on the issue as a sentence
+                sentence = self.describe(exc)
+                self.log.line(f"stopped on an error: {sentence}")
+                return self._stopped_on_error(sentence)
+            self.patch = outcome.patch
+            facts = {"test_cmd": test_cmd, "test_how": test_how}
+            if outcome.ready_for_pr:
+                return self._publish(clone, outcome, issue.title, default_branch, git_env, facts)
+            return self._report_failure(outcome, facts)
+
+    # -- what the issue is told
+
+    def _start_text(self, test_cmd: str, test_how: str, python: str) -> str:
+        i = self.inputs
+        lines = [
+            "issue-to-pr started on this issue.",
+            "",
+            f"- Model: {i.model_name} (`{i.model}`), effort `{i.effort}`",
+            f"- Cost cap: ${i.max_usd:.2f} on your Anthropic key; the run stops before a model call would pass it",
+            f"- Tests: `{test_cmd}` ({test_how}), with Python {python}",
+            "- Sandbox: a Docker container on this workflow's runner, with no network and no token",
+        ]
+        if self.ctx.run_url:
+            lines.append(f"- Workflow run: {self.ctx.run_url}")
+        lines += ["", (f"It opens a pull request from the branch `{BRANCH_PREFIX}{self.issue_number}` only if the fix "
+                       "passes the runner's own check, and comments here either way.")]
+        return "\n".join(lines)
+
+    def _cost_line(self, outcome: Outcome) -> str:
+        u, i = outcome.result.usage, self.inputs
+        prompt = u.input_tokens + u.cache_read_tokens + u.cache_write_tokens
+        cached = f", {u.cache_read_tokens:,} of them read from the cache" if u.cache_read_tokens else ""
+        return (f"**Cost on your Anthropic key:** {_money(u.cost_usd)} for {_plural(prompt, 'input token')}{cached} "
+                f"and {_plural(u.output_tokens, 'output token')} · {i.model_name} (`{i.model}`), effort `{i.effort}` · "
+                f"cap ${i.max_usd:.2f}")
+
+    def _tests_line(self, outcome: Outcome, facts: dict[str, str]) -> str:
+        check = outcome.checks[-1] if outcome.checks else {}
+        repro = check.get("reproducing_test")
+        what = f"the reproducing test `{repro}`, then the whole suite" if repro else "the whole suite"
+        return (f"**Tests run:** `{facts['test_cmd']}` ({facts['test_how']}): {what}, in a fresh container with "
+                f"no network")
+
+    def _publish(self, clone: Path, outcome: Outcome, title: str, default_branch: str, git_env: dict[str, str],
+                 facts: dict[str, str]) -> Result:
+        assert self.gh is not None and self.store is not None
+        number, i = self.issue_number, self.inputs
+        branch = f"{BRANCH_PREFIX}{number}"
+        message = [pr_title(number, title), f"Verified by issue-to-pr run {outcome.result.run_id}."
+                   + (f" Workflow run: {self.ctx.run_url}" if self.ctx.run_url else "")]
+        self.log.line(f"Verified. Pushing the branch {branch}")
+        push_fix(clone, branch=branch, default_branch=default_branch, patch=outcome.patch, message=message,
+                 author=BOT_AUTHOR, env=git_env)
+        review = outcome.review
+        verdict = ("**Runner's verdict: verified, needs review.** The fix passes the runner's check, but it changes "
+                   "existing tests; read them below before merging.") if review else (
+                   "**Runner's verdict: verified.** The new test failed before the change and passes after it, and "
+                   "the whole suite has no new failures, checked by the runner in a fresh container, not taken from "
+                   "the model.")
+        extra = [self._tests_line(outcome, facts), "", self._cost_line(outcome)]
+        if self.ctx.run_url:
+            extra += ["", f"**Workflow run:** {self.ctx.run_url}"]
+        body = pr_body(number=number, issue_title=title, outcome=outcome, model=f"anthropic:{i.model}",
+                       max_attempts=i.attempts,
+                       note=("Opened by issue-to-pr, a GitHub Action in this repository's own workflow, as a "
+                             + ("draft. " if i.draft else "pull request. ") + "A person reviews and merges."),
+                       lead=[verdict], extra=extra)
+        try:
+            pr = self.gh.open_pull_request(head=branch, base=default_branch, title=pr_title(number, title), body=body,
+                                           draft=i.draft)
+        except GitHubError as exc:
+            if exc.status != 403:
+                raise
+            compare = f"{self.ctx.server_url}/{self.ctx.repository}/compare/{default_branch}...{branch}?expand=1"
+            text = "\n".join([
+                (f"issue-to-pr has a verified fix on the branch `{branch}`, but GitHub did not let this workflow "
+                 f"open the pull request ({exc.message or '403'})."),
+                "",
+                (f"Turn on {SETTING} for this repository (an organisation may also have to allow it), then add "
+                 f"the `{self.label}` label again. Or open the pull request yourself: {compare}"),
+                "",
+                self._cost_line(outcome).replace("**", ""),
+                *(["", self._workflow_line()] if self.ctx.run_url else []),
+            ])
+            self.comment(text)
+            self.log.line("The pull request was refused (403): " + (exc.message or ""))
+            return Result("branch_pushed", 1, url=compare, run_id=outcome.result.run_id,
+                          cost_usd=outcome.result.usage.cost_usd, reason="pull requests from Actions are not allowed",
+                          summary=text)
+        url = pr.get("html_url") or ""
+        self.store.finish_run(outcome.result.run_id, pr_url=url, status="resolved")
+        kind = "draft pull request" if i.draft and not pr.get("draft_refused") else "pull request"
+        lines = [f"issue-to-pr opened a {kind} with a verified fix: {url}", ""]
+        if pr.get("draft_refused"):
+            lines += [("GitHub does not offer draft pull requests on this repository's plan, so it is an ordinary "
+                       "one. Please review it before merging."), ""]
+        if review:
+            lines += [f"It needs a careful review before merging. {describe(review)}", ""]
+        lines += [self._cost_line(outcome).replace("**", "")]
+        if self.ctx.run_url:
+            lines += ["", self._workflow_line()]
+        lines += ["", f"The `{self.label}` label has been removed."]
+        text = "\n".join(lines)
+        self.comment(text)
+        self.log.line(f"Pull request: {url}")
+        return Result("pull_request", 0, url=url, run_id=outcome.result.run_id, cost_usd=outcome.result.usage.cost_usd,
+                      summary=f"{text}\n\n---\n\n{body}")
+
+    def _why_stopped(self, outcome: Outcome) -> str:
+        r, cap = outcome.result, self.inputs.max_usd
+        if outcome.setup_error:
+            return ("the repository's dependencies did not install in the sandbox, so the agent never started "
+                    "(set `install-command` or `python-version` in the workflow if the ones it found are wrong)")
+        if r.status == "out_of_budget":
+            if "cost limit" in r.reason:
+                return f"it reached the cost cap of ${cap:.2f} before it had a verified fix"
+            if "time limit" in r.reason:
+                return f"it reached the time limit of {self.inputs.max_minutes:g} minutes before it had a verified fix"
+            return f"it reached a limit before it had a verified fix ({r.reason})"
+        if r.status == "gave_up":
+            could = None
+            if self.store is not None:
+                for step in self.store.steps(r.run_id):
+                    if step["kind"] == "control" and step["name"] == "give_up":
+                        could = json.loads(step["arguments"] or "{}").get("could_reproduce")
+            if could is False:
+                return "it could not reproduce the issue with a failing test"
+            return "it gave up without a fix it could verify"
+        if r.status == "failed":
+            stage = (outcome.checks[-1].get("stage") if outcome.checks else "") or ""
+            return {
+                "reproduce": "its test did not reproduce the issue, so the fix could not be checked",
+                "fix": "the tests did not pass with its fix",
+                "suite": "the tests did not pass with its fix: it broke other tests",
+                "rules": "its change broke the runner's rules (CI, lock files, test configuration, or weakened tests)",
+                "imports": "its change did not import cleanly",
+                "checks": "its change failed one of the repository's own checks",
+                "apply": "its change did not apply to a clean checkout",
+                "diff": "it made no change",
+            }.get(stage, "it did not pass the runner's check" if outcome.checks else
+                  "the model stopped without submitting a fix")
+        if r.status == "refused":
+            return "the model declined the request"
+        return f"it ended as `{r.status}`"
+
+    def _report_failure(self, outcome: Outcome, facts: dict[str, str]) -> Result:
+        why = self._why_stopped(outcome)
+        extra = [self._tests_line(outcome, facts).replace("**", ""), self._cost_line(outcome).replace("**", "")]
+        if self.ctx.run_url:
+            extra.append(self._workflow_line())
+        text = failure_comment(outcome=outcome, model=f"anthropic:{self.inputs.model}", label=self.label,
+                               headline=f"issue-to-pr stopped without a pull request: {why}.",
+                               extra=[line for x in extra for line in (x, "")][:-1])
+        self.comment(text)
+        self.log.line(f"No pull request: {why}")
+        exit_code = 1 if outcome.setup_error else 0
+        return Result("commented", exit_code, run_id=outcome.result.run_id, cost_usd=outcome.result.usage.cost_usd,
+                      reason=why, summary=text)
+
+    # -- what is left on the runner
+
+    def _write_artifact(self, result: Result) -> None:
+        """The run's trajectory, its patch and the final text, for the workflow's artifact upload; all redacted."""
+        if self.store is None or not self.run_id:
+            return
+        folder = self.ctx.workdir / "artifact"
+        folder.mkdir(parents=True, exist_ok=True)
+        run = self.store.run(self.run_id)
+        if run is not None:
+            text = trajectory_text(run, self.store.steps(self.run_id))
+            (folder / "trajectory.jsonl").write_text(self.redact(text), encoding="utf-8")
+            if result.cost_usd is None:
+                result.cost_usd = run.get("cost_usd")
+        if self.patch.strip():
+            (folder / "change.patch").write_text(self.redact(self.patch), encoding="utf-8", newline="\n")
+        if result.summary:
+            (folder / "summary.md").write_text(self.redact(result.summary) + "\n", encoding="utf-8")
+
+
+def write_outputs(ctx: Context, result: Result, redact: Redactor) -> None:
+    """The step's outputs, and the job summary that GitHub shows on the workflow run's page."""
+    values = {"status": result.status, "pull-request-url": result.url if result.status == "pull_request" else "",
+              "cost-usd": f"{result.cost_usd:.4f}" if result.cost_usd is not None else "", "run-id": result.run_id}
+    if ctx.output_path is not None:
+        with ctx.output_path.open("a", encoding="utf-8") as fh:
+            for name, value in values.items():
+                fh.write(f"{name}={redact(value)}\n")
+    if ctx.summary_path is not None and result.status != "ignored":
+        heading = f"## issue-to-pr on #{(ctx.event.get('issue') or {}).get('number', '?')}: {result.status.replace('_', ' ')}"
+        text = result.summary or (result.reason and quoted(result.reason)) or ""
+        with ctx.summary_path.open("a", encoding="utf-8") as fh:
+            fh.write(redact(f"{heading}\n\n{text}\n"))
+
+
+def main(environ: MutableMapping[str, str] | None = None, stream: TextIO | None = None) -> int:
+    environ = os.environ if environ is None else environ
+    secrets = take_secrets(environ)
+    ctx = Context.from_env(environ)
+    inputs, problems = read_inputs(environ)
+    run = ActionRun(ctx, inputs, secrets, problems, stream=stream)
+    result = run.run()
+    write_outputs(ctx, result, run.redact)
+    level = {"pull_request": "notice", "commented": "warning", "skipped": "notice"}.get(result.status, "error")
+    if result.status != "ignored":
+        what = {"pull_request": f"Opened {result.url}", "commented": f"No pull request: {result.reason}.",
+                "skipped": f"Not started: {result.reason}."}.get(result.status, f"{result.status}: {result.reason}")
+        run.log.annotate(level, what)
+    return result.exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

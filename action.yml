@@ -1,0 +1,134 @@
+# issue-to-pr as a GitHub Action: label an issue, and a coding agent reproduces it with a failing
+# test, fixes it in a Docker sandbox with no network, runs your tests, and opens a draft pull
+# request with the verdict, or comments on the issue saying why it stopped. It runs on your
+# repository's runner with your own Anthropic key; nothing goes through a server of ours.
+#
+#   on:
+#     issues:
+#       types: [labeled]
+#   permissions:
+#     contents: write
+#     pull-requests: write
+#     issues: write
+#   jobs:
+#     fix:
+#       if: github.event.label.name == 'issue-to-pr'
+#       runs-on: ubuntu-latest
+#       steps:
+#         - uses: gb369rtl/issue-to-pr@main
+#           with:
+#             anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+#
+# The whole workflow file, from a form, and the setup: https://gb369rtl.github.io/issue-to-pr/
+# Inputs reach the program through env, never through ${{ }} inside the script.
+name: issue-to-pr
+description: Label an issue; get a draft pull request whose fix a failing test reproduces and your tests check, or a comment saying why not.
+author: Geetam
+branding:
+  icon: git-pull-request
+  color: blue
+
+inputs:
+  anthropic-api-key:
+    description: Your Anthropic API key, from the repository secret ANTHROPIC_API_KEY. Sent only to Anthropic; never written, logged or posted.
+    required: true
+  label:
+    description: The label that starts a run. The workflow's `if:` should name the same label.
+    required: false
+    default: issue-to-pr
+  model:
+    description: claude-haiku-5-5, claude-sonnet-5-5 or claude-opus-5-5.
+    required: false
+    default: claude-haiku-5-5
+  effort:
+    description: The model's effort, low, medium, high, xhigh or max.
+    required: false
+    default: high
+  max-usd:
+    description: The cost cap for one run, in dollars on your key. The run stops before a model call would pass it.
+    required: false
+    default: "0.50"
+  test-command:
+    description: How the repository's tests run, with pytest. Empty means python -m pytest, when the repository has pytest tests.
+    required: false
+    default: ""
+  install-command:
+    description: How the sandbox installs the repository. Empty means requirements*.txt and pyproject.toml (pip install -e, with test extras and groups).
+    required: false
+    default: ""
+  python-version:
+    description: The sandbox's Python, as python:<version>-slim-trixie. Empty means .python-version, else what requires-python allows, else 3.14.
+    required: false
+    default: ""
+  attempts:
+    description: How many fixes the agent may submit to the runner's check.
+    required: false
+    default: "3"
+  max-minutes:
+    description: The agent's time limit, in minutes.
+    required: false
+    default: "20"
+  draft:
+    description: Open the pull request as a draft.
+    required: false
+    default: "true"
+  upload-trajectory:
+    description: Upload the run's trajectory (every step as JSON Lines), its patch and its summary as a workflow artifact.
+    required: false
+    default: "true"
+  github-token:
+    description: The token that pushes the branch, opens the pull request and comments. Leave it as the workflow's own.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  status:
+    description: pull_request, commented, skipped, not_started, branch_pushed, error or ignored.
+    value: ${{ steps.run.outputs.status }}
+  pull-request-url:
+    description: The pull request it opened, if it opened one.
+    value: ${{ steps.run.outputs.pull-request-url }}
+  cost-usd:
+    description: What the run cost on your Anthropic key, in dollars.
+    value: ${{ steps.run.outputs.cost-usd }}
+  run-id:
+    description: The run's id, as in the trajectory.
+    value: ${{ steps.run.outputs.run-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.4.0
+      with:
+        enable-cache: false
+
+    - name: Run issue-to-pr on the labelled issue
+      id: run
+      shell: bash
+      env:
+        ITP_ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        ITP_GITHUB_TOKEN: ${{ inputs.github-token }}
+        ITP_LABEL: ${{ inputs.label }}
+        ITP_MODEL: ${{ inputs.model }}
+        ITP_EFFORT: ${{ inputs.effort }}
+        ITP_MAX_USD: ${{ inputs.max-usd }}
+        ITP_TEST_COMMAND: ${{ inputs.test-command }}
+        ITP_INSTALL_COMMAND: ${{ inputs.install-command }}
+        ITP_PYTHON_VERSION: ${{ inputs.python-version }}
+        ITP_ATTEMPTS: ${{ inputs.attempts }}
+        ITP_MAX_MINUTES: ${{ inputs.max-minutes }}
+        ITP_DRAFT: ${{ inputs.draft }}
+        UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/issue-to-pr-env
+      run: |
+        uv sync --project "$GITHUB_ACTION_PATH" --frozen --no-dev --quiet
+        uv run --project "$GITHUB_ACTION_PATH" --frozen --no-dev --no-sync issue-to-pr action
+
+    - name: Upload the run's trajectory
+      if: always() && inputs.upload-trajectory == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: issue-to-pr-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/issue-to-pr/artifact
+        if-no-files-found: ignore
+        retention-days: 30

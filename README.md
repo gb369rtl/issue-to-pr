@@ -2,7 +2,7 @@
 
 A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool that touches the repository is reached over MCP; the agent's two signals to the runner, `submit` and `give_up`, are the runner's own. You start a run by labelling an issue in your own repository, where it runs as a GitHub Action with your own Anthropic key ([Use it on your repository](#use-it-on-your-repository)), or from the web app, the command line or the GitHub App; a person reviews and merges.
 
-See it: https://gb369rtl.github.io/issue-to-pr/ (recorded runs, replayed)
+See it: https://gb369rtl.github.io/issue-to-pr/ (use it on your repository, live; and recorded runs, replayed)
 
 ![A verified run: the verdict, the six stages, the test certificate and the change](docs/run.png)
 
@@ -37,6 +37,8 @@ Maintainers who let an agent turn issues into pull requests get pull requests th
 The full evidence, with every source and a problem-by-problem verdict written before these fixes, is in [docs/user-problems.md](docs/user-problems.md).
 
 ## Use it on your repository
+
+![The install page: a form for the label, model, effort, cap and test command beside the workflow file it writes](docs/install.png)
 
 issue-to-pr runs as a GitHub Action in your own repository, with your own Anthropic key: no server of ours and nothing to sign up for. Add a label to an issue, and the workflow's runner reproduces the issue with a failing test, fixes it in the Docker sandbox, runs your tests, and opens a draft pull request whose body carries the verdict, or comments on the issue saying why it stopped. The install page, [gb369rtl.github.io/issue-to-pr](https://gb369rtl.github.io/issue-to-pr/), writes the workflow file for you from a short form.
 
@@ -402,15 +404,15 @@ The GitHub tests run on issue, comment and timeline responses recorded from GitH
 
 The GitHub Action is tested end to end through its real entry point, run as a separate process with the variables GitHub gives a step and the inputs `action.yml` passes (the first test runs `action.yml`'s own step script with bash, `uv sync` included), against a bare repository as the remote and a fake GitHub API and a fake Anthropic API over HTTP, with the real sandbox and verdict (`tests/test_action_e2e.py`, Docker): a labelled issue becomes the branch, the commit, the pull request with the verdict and both comments; a fix that fails the tests opens nothing and says why; the cap stops the run before it is passed; an issue it cannot reproduce, and an account with no credit, are told so in a sentence. Each test then looks for the fake `sk-ant-test-...` key and the token in the output, the step outputs and summary, every file the run wrote (the run database and the artifact), every request sent to GitHub, every request body sent to Anthropic, the remote's history and the sandbox images' build history. Without Docker (`tests/test_action.py`): a key Anthropic rejects gets a clear comment and nothing else runs; Anthropic's errors become sentences; a repository where Actions may not open pull requests, a plan without drafts, an issue assigned to someone else, a repository with no tests and bad inputs are each told what to do; the cap stops before a call would pass it; and the workflow file the install page generates parses, asks only for the three permissions, and keeps quotes, colons and hashes in their place.
 
-The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that every page carries the replay band, that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
+The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
 
 ## The replay pages
 
-[gb369rtl.github.io/issue-to-pr](https://gb369rtl.github.io/issue-to-pr/) shows real recorded runs in the app's own pages, with no server behind them: the five SWE-rebench issues of [2026-11-27](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55), each with the runner's verdict and SWE-rebench's hidden-test result side by side, and the bundled demo issue solved by Claude Opus 5.5. Every page carries a band saying it is a recording replayed, not live; the New run form is shown with the demo run's settings, disabled.
+The site's front door, [gb369rtl.github.io/issue-to-pr](https://gb369rtl.github.io/issue-to-pr/), is live: the install page, whose form writes the workflow file for the GitHub Action in the browser, from the same template as `issue-to-pr workflow` (a test runs both on the same values and compares). It carries a "Live" band, never the replay band. Behind it, [the replay](https://gb369rtl.github.io/issue-to-pr/replay/) shows real recorded runs in the app's own pages, with no server behind them: the five SWE-rebench issues of [2026-11-27](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55), each with the runner's verdict and SWE-rebench's hidden-test result side by side, and the bundled demo issue solved by Claude Opus 5.5. Every page carries a band saying it is a recording replayed, not live; the New run form is shown with the demo run's settings, disabled.
 
-The site is built from `replay/data/` by the same templates and functions as the web app, with every link made relative so it works under any path:
+The site is built from `replay/data/` by the same templates and functions as the web app, with every link made relative so it works under any path. GitHub Pages cannot send headers, so every page sets a Content-Security-Policy in a `<meta>`: the install page allows its one same-origin script and nothing inline, and the replay pages allow no script at all.
 
 ```
 uv run issue-to-pr replay build --out _site        # writes the site and checks every link and asset in it
@@ -481,7 +483,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | A GitHub App and its webhook server, holding the only credential | Also a GitHub Action in the user's own repository: their runner, their Anthropic key as a repository secret, and the workflow's own token with three permissions; one branch `issue-to-pr/issue-N` per issue | People can use it on their own code with no server of ours and no key but their own. The token is the workflow's, for that run only, and the key goes only to Anthropic. |
 | A cost ceiling set per repository | In the Action, a cap per run (default $0.50) that the run stops before passing: the spend so far plus the last call's cost | The money is the user's, and a cap checked only after spending can pass it by a whole call. |
 | Claude Opus 5.5 by default | The Action defaults to Claude Haiku 5.5 at high effort; Sonnet 5.5 and Opus 5.5 are a choice in the workflow | The person trying it pays, and Haiku 5.5 costs a fortieth of Opus 5.5 per token. |
-| — | Static replay pages of recorded runs on GitHub Pages, built from `replay/data/` by the viewer's own templates | The build server is temporary and the project runs code, so it is not offered live to strangers; a replay shows real runs with nothing to keep running. |
+| — | A GitHub Pages site: its front door is the live install page for the GitHub Action, and behind it static replay pages of recorded runs, built from `replay/data/` by the viewer's own templates | No server of ours runs the agent for strangers: the build server is temporary and the project runs code. The live form is the Action, on the visitor's own runner and key; the replays show real runs with nothing to keep running. |
 
 ## Status
 

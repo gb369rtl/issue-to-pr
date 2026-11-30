@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% set nav = "use" %}
+{% block title %}issue-to-pr · use it on your repository{% endblock %}
+{% block body %}
+<header class="page-head">
+  <div>
+    <h1>issue-to-pr: a labelled issue becomes a tested pull request, in your own repository</h1>
+    <p class="lede">Label an issue, and a GitHub Action in your own repository reproduces it with a failing test, fixes the code in a Docker sandbox with no network, runs your tests, and opens a draft pull request whose body carries the verdict, or comments on the issue saying why it stopped. It runs on your repository's runner with your own Anthropic key: no server of ours, nothing to sign up for.</p>
+  </div>
+</header>
+
+<section aria-labelledby="h-use">
+  <h2 id="h-use">Use it on your repository</h2>
+  <div class="install-layout">
+    <form id="workflow-form" class="request" data-ref="{{ defaults.ref }}" novalidate>
+      <fieldset>
+        <legend>Label</legend>
+        <div class="field">
+          <label for="label">The label that starts a run</label>
+          <input id="label" name="label" type="text" value="{{ defaults.label }}" maxlength="50" autocomplete="off" spellcheck="false" aria-describedby="label-hint label-error">
+          <p class="field-error" id="label-error" hidden></p>
+          <p class="hint" id="label-hint">Adding a label takes triage access, so only maintainers can start a run. You create the label once in the repository.</p>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Model</legend>
+        <div class="choices">
+          {% for m in models %}
+          <label class="choice">
+            <input type="radio" name="model" value="{{ m.model }}"{% if m.model == defaults.model %} checked{% endif %}>
+            <span>
+              <span class="choice-title">{{ m.name }}{% if m.model == defaults.model %} <span class="hint-inline">the default</span>{% endif %}</span>
+              <span class="choice-detail"><code>{{ m.model }}</code> · ${{ '%.2f' | format(m.input) }} input, ${{ '%.2f' | format(m.output) }} output per million tokens</span>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Limits and tests</legend>
+        <div class="limit-cells">
+          <div class="field">
+            <label for="effort">Effort</label>
+            <select id="effort" name="effort">{% for e in efforts %}<option{% if e == defaults.effort %} selected{% endif %}>{{ e }}</option>{% endfor %}</select>
+          </div>
+          <div class="field">
+            <label for="max_usd">Cost cap a run, $</label>
+            <input id="max_usd" name="max_usd" type="text" inputmode="decimal" value="{{ defaults.max_usd }}" autocomplete="off" aria-describedby="max_usd-error">
+          </div>
+        </div>
+        <p class="field-error" id="max_usd-error" hidden></p>
+        <div class="field test-command">
+          <label for="test_command">Test command <span class="optional">(optional)</span></label>
+          <input id="test_command" name="test_command" type="text" value="" placeholder="python -m pytest, found from the repository" autocomplete="off" spellcheck="false" aria-describedby="test_command-hint test_command-error">
+          <p class="field-error" id="test_command-error" hidden></p>
+          <p class="hint" id="test_command-hint">Empty: <code>python -m pytest</code> when the repository has pytest configuration or <code>test_*.py</code> files. It works on Python repositories tested with pytest.</p>
+        </div>
+      </fieldset>
+    </form>
+
+    <div class="workflow-file">
+      <div class="file-head">
+        <span class="label">The workflow file</span>
+        <span class="value"><code>.github/workflows/issue-to-pr.yml</code></span>
+      </div>
+      <pre class="md-source workflow" id="workflow-text" aria-label="The workflow file" tabindex="0">{{ workflow }}</pre>
+      <div class="file-actions">
+        <button type="button" class="button" id="copy-workflow" hidden>Copy the file</button>
+        <a class="button secondary" id="download-workflow" href="data:text/yaml;charset=utf-8,{{ workflow | urlencode }}" download="issue-to-pr.yml">Download</a>
+        <p class="hint" id="workflow-status" role="status" aria-live="polite"></p>
+      </div>
+      <noscript><p class="hint">With JavaScript off, the file shows the defaults. <code>issue-to-pr workflow --model claude-sonnet-5-5 --max-usd 1</code> prints it with other values.</p></noscript>
+    </div>
+  </div>
+
+  <h3 id="h-steps">Three steps</h3>
+  <ol class="steps">
+    <li>
+      <span class="step-title">Add the workflow</span>
+      <span class="step-detail">Commit the file above to your default branch as <code>.github/workflows/issue-to-pr.yml</code>.</span>
+    </li>
+    <li>
+      <span class="step-title">Add your key as a secret</span>
+      <span class="step-detail">Settings → Secrets and variables → Actions → New repository secret, named <code>ANTHROPIC_API_KEY</code>, or <code>gh secret set ANTHROPIC_API_KEY</code>. A key comes from <a href="https://console.anthropic.com/">console.anthropic.com</a>; it stays in your repository's secrets and goes only to Anthropic.</span>
+    </li>
+    <li>
+      <span class="step-title">Let Actions open pull requests</span>
+      <span class="step-detail">Settings → Actions → General → Workflow permissions → tick “Allow GitHub Actions to create and approve pull requests”. An organisation may have to allow it first.</span>
+    </li>
+  </ol>
+  <p class="hint">Then create the label <code data-label-echo>{{ defaults.label }}</code> (Issues → Labels → New label) and add it to an issue. The issue gets a comment when the run starts and another when it ends: the pull request, or why it stopped.</p>
+</section>
+
+<section aria-labelledby="h-cost">
+  <h2 id="h-cost">What it costs on your key</h2>
+  <table class="register prices">
+    <thead><tr><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">Output</th><th scope="col" class="num">Cache read</th></tr></thead>
+    <tbody>
+    {% for m in models %}
+      <tr>
+        <td data-label="Model"><span>{{ m.name }} <code class="hint-inline">{{ m.model }}</code></span></td>
+        <td data-label="Input" class="num">${{ '%.2f' | format(m.input) }}</td>
+        <td data-label="Output" class="num">${{ '%.2f' | format(m.output) }}</td>
+        <td data-label="Cache read" class="num">${{ '%.2f' | format(m.cache_read) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">Dollars per million tokens, from the price table the cap uses (<a href="{{ links.prices }}">prices.json</a>, as of {{ models[0].as_of }}). Claude Haiku 5.5's prices are for prompts up to 100,000 tokens.</p>
+  <div class="title-block numbers">
+    <div class="cells">
+      <div class="cell"><span class="label">The most a run can cost</span><span class="value"><span data-cap-echo>${{ defaults.max_usd }}</span>, your cap</span></div>
+      <div class="cell"><span class="label">GitHub's runner minutes</span><span class="value">free on public repositories</span></div>
+      {% if numbers.bench %}<div class="cell"><span class="label">Measured: {{ numbers.bench.n }} real issues, {{ numbers.bench.model }}, {{ numbers.bench.effort }} effort</span><span class="value">{{ numbers.bench.per_issue }} an issue</span></div>{% endif %}
+      {% if numbers.demo %}<div class="cell"><span class="label">Measured: the bundled demo issue, {{ numbers.demo.model }}</span><span class="value">{{ numbers.demo.cost }}</span></div>{% endif %}
+    </div>
+  </div>
+  <p class="hint">Before every model call the run adds the last call's cost to what it has spent, and stops if that would pass the cap. A call can still cost more than the one before by more than what is left, so the cap is a ceiling with a margin of about one call. On a private repository a run counts against your plan's Actions minutes; the job's time limit is 60 minutes. <a href="{{ links.results }}">RESULTS.md</a> has every measured run.</p>
+</section>
+
+<section aria-labelledby="h-will">
+  <h2 id="h-will">What it will and will not do</h2>
+  <div class="will">
+    <div>
+      <h3>It will</h3>
+      <ul class="ruled">
+        <li>Read the issue as it was when it was labelled, and only the comments of the repository's owner, members, collaborators and the issue's author.</li>
+        <li>Reproduce the issue with a test that fails for the reported reason before it fixes anything.</li>
+        <li>Work in a Docker container on the runner with no network, no token and no key; only the patch leaves it.</li>
+        <li>Count a fix only when the runner itself has checked it in a fresh container: the new test fails without the change and passes with it, and your suite has no new failures.</li>
+        <li>Push one branch, <code>issue-to-pr/issue-N</code>, and open a draft pull request that leads with the verdict, the tests run, the cost on your key and the model.</li>
+        <li>Hold a fix that edits an existing test for review, naming the test and its changed lines.</li>
+        <li>Comment on the issue when it starts and when it ends, and remove the label.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>It will not</h3>
+      <ul class="ruled">
+        <li>Push to your default branch, merge, or approve anything.</li>
+        <li>Change <code>.github/</code>, CI files, lock files, dependencies or test configuration, or delete, skip or weaken a test.</li>
+        <li>Send your key anywhere but Anthropic, or write it to a log, a comment, a file or the artifact.</li>
+        <li>Ask for more than <code>contents: write</code>, <code>pull-requests: write</code> and <code>issues: write</code>.</li>
+        <li>Start when an open pull request already references the issue, or when the issue is assigned to someone else.</li>
+        <li>Run your CI on its pull request by itself: GitHub does not start workflows for a pull request opened with a workflow's own token. Close and reopen it, or push to it, to run them.</li>
+        <li>Work on repositories that are not Python tested with pytest, yet.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h-recorded">
+  <h2 id="h-recorded">See a recorded run</h2>
+  <p class="lede">Real runs, recorded and replayed in the app's own pages: {% if numbers.bench %}{{ numbers.bench.n }} fresh issues from public repositories with {{ numbers.bench.model }}, each with the runner's verdict beside the result of tests the agent never saw ({{ numbers.bench.verified }} of {{ numbers.bench.n }} verified by the runner, {{ numbers.bench.resolved }} resolved by the hidden tests){% endif %}, and the bundled demo issue.</p>
+  <ul class="ruled recorded">
+    {% for r in picks %}
+    <li><a href="{{ link('/runs/' ~ r.id) }}">{{ r.run.issue_title }}</a> <span class="hint-inline">{{ r.what }}</span></li>
+    {% endfor %}
+  </ul>
+  <p><a class="button secondary" href="{{ link('/replay') }}">All the recorded runs</a></p>
+</section>
+
+<section aria-labelledby="h-yourself">
+  <h2 id="h-yourself">Run it yourself</h2>
+  <p class="lede">The web app, on your own machine: start runs from a form, follow them live, read the verdict. With Docker and no key, the bundled demo runs with the scripted stand-in, labelled as such.</p>
+  <pre class="md-source run-yourself">git clone {{ live.repository }}.git
+cd issue-to-pr
+docker compose up --build
+# then open http://127.0.0.1:8080/</pre>
+  <p class="hint"><a href="{{ live.quick_start }}">Quick start</a> · <a href="{{ links.action }}">action.yml</a> · <a href="{{ live.repository }}">the repository</a></p>
+</section>
+
+<footer class="colophon">
+  <p class="hint">This page is static: the form fills the file in your browser and sends nothing anywhere. Fonts: Martian Mono and Red Hat Text, <a href="{{ link('/static/fonts/OFL-MartianMono.txt') }}">SIL Open Font License</a>. issue-to-pr {{ version }}.</p>
+</footer>
+{% endblock %}
+{% block scripts %}<template id="workflow-template">{{ template }}</template>
+<script src="{{ link('/static/install.js') }}" defer></script>{% endblock %}

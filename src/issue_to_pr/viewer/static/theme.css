@@ -174,7 +174,7 @@ section { margin-bottom: 36px; }
 .skip:focus { left: 24px; top: 24px; z-index: 2; background: var(--sheet); padding: 6px 10px; border: 1px solid var(--ink); }
 .strip { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 10px; margin-bottom: 28px; border-bottom: 1px solid var(--ink); }
 .strip .mark { font: 500 13px/20px var(--mono); text-decoration: none; }
-.strip .links { display: flex; gap: 20px; }
+.strip .links { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .strip .links a { font-size: 14px; text-decoration: none; }
 .strip .links a:hover, .strip .links a[aria-current="page"] { text-decoration: underline; }
 .crumb { margin: 0 0 4px; overflow-wrap: anywhere; }
@@ -387,4 +387,86 @@ table.register td.repo { overflow-wrap: normal; }
 @media (max-width: 640px) {
   .title-block.numbers .cells { grid-template-columns: 1fr; }
   .title-block.numbers .cell { border-right: 0; }
+}
+
+/* Zone ticks in their places from here, not from inline styles, so a page may forbid inline styles
+   (the static site's Content-Security-Policy does, on the live page). Zone n's tick sits at (n - 0.5) zones. */
+.ticks-top .tick:nth-child(1) { left: calc(var(--zone) * 0.5); }
+.ticks-top .tick:nth-child(2) { left: calc(var(--zone) * 1.5); }
+.ticks-top .tick:nth-child(3) { left: calc(var(--zone) * 2.5); }
+.ticks-top .tick:nth-child(4) { left: calc(var(--zone) * 3.5); }
+.ticks-top .tick:nth-child(5) { left: calc(var(--zone) * 4.5); }
+.ticks-top .tick:nth-child(6) { left: calc(var(--zone) * 5.5); }
+.ticks-left .tick:nth-child(1) { top: calc(var(--zone) * 0.5); }
+.ticks-left .tick:nth-child(2) { top: calc(var(--zone) * 1.5); }
+.ticks-left .tick:nth-child(3) { top: calc(var(--zone) * 2.5); }
+.ticks-left .tick:nth-child(4) { top: calc(var(--zone) * 3.5); }
+.ticks-left .tick:nth-child(5) { top: calc(var(--zone) * 4.5); }
+.ticks-left .tick:nth-child(6) { top: calc(var(--zone) * 5.5); }
+.ticks-left .tick:nth-child(7) { top: calc(var(--zone) * 6.5); }
+.ticks-left .tick:nth-child(8) { top: calc(var(--zone) * 7.5); }
+
+/* The live page: a ruled band in the stock's own panel colour, where the replay's band is solid ink,
+   so a live page and a recording never look alike. */
+.live-band {
+  margin: 0; padding: 6px 16px; background: var(--panel); color: var(--ink); border-bottom: 1px solid var(--ink);
+  font: 400 12px/18px var(--mono); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
+}
+.live-band strong { font-weight: 500; }
+.button[hidden] { display: none; }
+h3 { font-size: 15px; line-height: 24px; margin: 24px 0 10px; }
+
+/* The form beside the file it writes. */
+.install-layout { display: grid; gap: 8px 40px; margin-bottom: 8px; }
+@media (min-width: 1100px) { .install-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; } }
+.install-layout fieldset { margin-bottom: 24px; }
+.install-layout .field.test-command { margin: 16px 0 0; }
+.install-layout .limit-cells + .field-error { margin-top: 6px; }
+.workflow-file { border: 1px solid var(--ink); min-width: 0; }
+.workflow-file .file-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px;
+  padding: 6px 12px 8px; border-bottom: 1px solid var(--ink);
+}
+.workflow-file .file-head .label { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.workflow-file .file-head code { overflow-wrap: anywhere; }
+pre.md-source.workflow {
+  border: 0; margin: 0; padding: 12px; max-height: none; white-space: pre; overflow-wrap: normal; overflow-x: auto;
+  font-size: 12px; line-height: 18px;
+}
+pre.workflow.stale { color: var(--ink-2); }
+.workflow-file .file-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 12px; border-top: 1px solid var(--ink);
+}
+.workflow-file .file-actions .hint { margin: 0; min-height: 20px; }
+.workflow-file noscript .hint { padding: 0 12px 10px; }
+
+/* The three steps, ruled like a revision table: the number in the drawing's mono, the step beside it. */
+ol.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; border: 1px solid var(--ink); max-width: 100ch; }
+ol.steps li {
+  counter-increment: step; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px;
+  padding: 10px 12px 12px 0; border-bottom: 1px solid var(--ink);
+}
+ol.steps li:last-child { border-bottom: 0; }
+ol.steps li::before {
+  content: counter(step); grid-row: 1 / span 2; align-self: stretch; text-align: center;
+  font: 500 15px/24px var(--mono); border-right: 1px solid var(--ink);
+}
+ol.steps .step-title { font-weight: 600; }
+ol.steps .step-detail { grid-column: 2; color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* Will and will not: two ruled lists, a leader tick on each line as on the stage views. */
+.will { display: grid; gap: 8px 40px; max-width: 120ch; }
+@media (min-width: 900px) { .will { grid-template-columns: 1fr 1fr; } }
+.will h3 { margin-top: 0; }
+ul.ruled { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+ul.ruled li { position: relative; padding: 7px 0 8px 18px; border-bottom: 1px solid var(--grid); overflow-wrap: anywhere; }
+ul.ruled li::before { content: ""; position: absolute; left: 2px; top: 19px; width: 9px; height: 1px; background: var(--ink); }
+ul.recorded { max-width: 100ch; margin-bottom: 16px; }
+table.prices { max-width: 72ch; }
+table.prices code.hint-inline { font-family: var(--mono); white-space: nowrap; }
+.title-block.numbers + .hint { margin-top: 10px; }
+section > .title-block.numbers { margin-top: 16px; }
+/* Two columns of cells: the last row's left cell also sits on the frame. */
+@media (min-width: 641px) {
+  .title-block.numbers .cells .cell:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
 }

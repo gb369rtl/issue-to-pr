@@ -521,6 +521,9 @@ class ActionRun:
 
     def run(self) -> Result:
         self.log.line(f"issue-to-pr {__version__}, the GitHub Action")
+        # From here on text from the event (a label's name, the issue), the model's words and tool output can
+        # reach the log, so workflow commands stay off until this module's own annotations at the end.
+        self.log.pause_commands()
         why = route(self.ctx.event_name, self.ctx.event, self.label)
         if why:
             self.log.line(f"Nothing to do: {why}.")
@@ -531,8 +534,6 @@ class ActionRun:
             return Result("error", 1, reason="no GitHub token")
         client = new_client(self.transport, base_url=self.ctx.api_url)
         self.gh = GitHub(self.ctx.owner, self.ctx.name, self.secrets.github_token, client, redact=self.redact)
-        # From here on the issue's text, the model's words and tool output can reach the log.
-        self.log.pause_commands()
         result = Result("error", 1)
         try:
             result = self._run()
@@ -552,7 +553,9 @@ class ActionRun:
 
     def _stopped_on_error(self, sentence: str) -> Result:
         run = self.store.run(self.run_id) if self.store and self.run_id else None
-        cost = run.get("cost_usd") if run else None
+        # The run's own total when it got that far, else what the model calls reported as they happened.
+        stored = run.get("cost_usd") if run else None
+        cost = stored if stored is not None else self.spent
         lines = [f"issue-to-pr stopped without a pull request: {sentence}.", ""]
         if run is not None:
             lines += [f"Cost on your Anthropic key: {_money(cost)} (model `{self.inputs.model}`).", ""]

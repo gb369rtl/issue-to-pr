@@ -27,7 +27,10 @@ def quoted(text: str, limit: int = MODEL_TEXT_LIMIT) -> str:
 
 def _cost(outcome: Outcome) -> str:
     cost = outcome.result.usage.cost_usd
-    return f"${cost:.2f}" if cost is not None else "not known (model missing from the price table)"
+    if cost is None:
+        return "not known (model missing from the price table)"
+    # Cents for most runs; a run that cost less than a cent (Claude Haiku 5.5 on a small issue) is not "$0.00".
+    return f"${cost:.2f}" if cost >= 0.01 or cost == 0 else f"${cost:.4f}"
 
 
 def _files(outcome: Outcome) -> str:
@@ -84,11 +87,17 @@ def pr_body(
     model: str,
     max_attempts: int,
     verified_in: str = "a fresh container",
+    note: str = "Opened as a draft by issue-to-pr. A person reviews and merges.",
+    lead: list[str] | None = None,
+    extra: list[str] | None = None,
 ) -> str:
     """A change notice: reason, reproduced by, change, verified by, limits used.
 
     `verified_in` names where the verdict was replayed; the viewer's local
-    sandbox says "a fresh copy" rather than claim a container.
+    sandbox says "a fresh copy" rather than claim a container. `note` is the
+    line in the box at the top; `lead` goes just under it and `extra` after the
+    limits (the GitHub Action adds the verdict, the test command, the cost on
+    the user's own key and the workflow run). All of them are runner text.
     """
     check = outcome.checks[-1]
     sub = outcome.result.submission
@@ -115,9 +124,10 @@ def pr_body(
     return "\n".join(
         [
             "> [!NOTE]",
-            "> Opened as a draft by issue-to-pr. A person reviews and merges.",
+            f"> {note}",
             "",
             *(_review_warning(review) if review else []),
+            *([*lead, ""] if lead else []),
             *([f"Fixes #{number}.", ""] if number else []),
             f"**Reason for change:** {issue_title[:200]}",
             "",
@@ -137,6 +147,7 @@ def pr_body(
             f"**Limits used:** attempt {outcome.result.attempts} of {max_attempts} · "
             f"{outcome.result.tool_calls} tool calls · {_cost(outcome)} · model `{model}`",
             "",
+            *([*extra, ""] if extra else []),
             "**The agent's plan**, written by the model and shown as plain text:",
             "",
             quoted(sub.plan if sub else ""),
@@ -146,9 +157,12 @@ def pr_body(
     )
 
 
-def failure_comment(*, outcome: Outcome, model: str, label: str | None) -> str:
+def failure_comment(*, outcome: Outcome, model: str, label: str | None, headline: str = "",
+                    extra: list[str] | None = None) -> str:
     """What the issue is told when there is no verified fix. With no label (a run started
-    from the viewer), the sentence about removing it is left out."""
+    from the viewer), the sentence about removing it is left out. `headline` replaces the
+    first sentence (the GitHub Action says why it stopped in plain words); `extra` lines go
+    after the attempts line."""
     r = outcome.result
     if outcome.setup_error:
         detail = "The repository's dependencies failed to install, so the agent was not started."
@@ -158,13 +172,14 @@ def failure_comment(*, outcome: Outcome, model: str, label: str | None) -> str:
         tail = quoted(r.reason or "none given")
     tried = r.submission.plan if r.submission else ""
     parts = [
-        "issue-to-pr could not produce a verified fix for this issue.",
+        headline or "issue-to-pr could not produce a verified fix for this issue.",
         "",
         detail,
         "",
         tail,
         "",
         f"Attempts: {r.attempts} · tool calls: {r.tool_calls} · model: `{model}` · cost: {_cost(outcome)}",
+        *(["", *extra] if extra else []),
     ]
     if tried:
         parts += ["", "What the agent last tried, written by the model:", "", quoted(tried)]

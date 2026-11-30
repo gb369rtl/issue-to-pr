@@ -57,13 +57,19 @@ def open_pull_requests(timeline: list[dict[str, Any]], full_name: str) -> list[d
     return [found[n] for n in sorted(found)]
 
 
-def other_assignees(issue: dict[str, Any], bot_login: str) -> list[str]:
+def other_assignees(issue: dict[str, Any], bot_login: str, also_ok: tuple[str, ...] = ()) -> list[str]:
     people = issue.get("assignees") or ([issue["assignee"]] if issue.get("assignee") else [])
-    return [p["login"] for p in people if p.get("login") and p["login"].lower() != bot_login.lower()]
+    ok = {bot_login.lower(), *(login.lower() for login in also_ok if login)}
+    return [p["login"] for p in people if p.get("login") and p["login"].lower() not in ok]
 
 
-def blockers(issue: dict[str, Any], timeline: list[dict[str, Any]], full_name: str, bot_login: str) -> list[Blocker]:
-    """Why a run should not start on this issue; empty when nothing stands in the way."""
+def blockers(issue: dict[str, Any], timeline: list[dict[str, Any]], full_name: str, bot_login: str,
+             also_ok: tuple[str, ...] = ()) -> list[Blocker]:
+    """Why a run should not start on this issue; empty when nothing stands in the way.
+
+    `also_ok` names people whose assignment is not "someone else's work": the GitHub Action
+    passes whoever added the label, since a maintainer often assigns an issue to themselves.
+    """
     found: list[Blocker] = []
     prs = open_pull_requests(timeline, full_name)
     if prs:
@@ -71,7 +77,7 @@ def blockers(issue: dict[str, Any], timeline: list[dict[str, Any]], full_name: s
         noun = "pull request" if len(prs) == 1 else "pull requests"
         found.append(Blocker("open-pull-request", f"an open {noun} already references this issue: {refs}",
                              tuple(f"#{p['number']}" for p in prs)))
-    people = other_assignees(issue, bot_login)
+    people = other_assignees(issue, bot_login, also_ok)
     if people:
         # Names in code spans, not @mentions: the comment should not notify anyone.
         names = ", ".join(f"`{p}`" for p in people)

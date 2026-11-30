@@ -17,6 +17,14 @@ The pages are the app's pages, drawn by the same functions from the same rows, w
 every link made relative so the site works under any path (GitHub Pages serves it
 under /issue-to-pr/). Nothing here calls a model or needs a server; what would need
 one, the New run form, is shown in its recorded state and disabled.
+
+The site's front door (index.html) is live, not a recording: the install page, where a
+short form writes the workflow file that runs issue-to-pr as a GitHub Action in the
+visitor's own repository (github/workflow.py, filled in the browser by static/install.js).
+It carries a live band and never the replay band; every other page carries the replay
+band. The replay's own landing page is replay/index.html. Every page sets a
+Content-Security-Policy: the live page allows its one same-origin script and nothing
+inline; the replay pages allow no script at all.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .. import __version__
 from ..bench.stats import wilson
+from ..github import workflow as wf
 from ..store import RunStore, trajectory_text
 from .app import HERE, sheet_context
 from .service import DEFAULT_MODEL, EFFORTS, Catalog, ModelOption, model_options
@@ -47,8 +56,19 @@ from .sheet import duration_text, register_rows
 DATA_DIR = Path("replay") / "data"
 # Every page says this in the band at its top; the link check looks for it.
 NOT_LIVE = "replayed: not live"
+# The live page says this in its band instead, and never carries the replay band.
+LIVE_BAND = ("The form writes the workflow that runs the real product in your repository, on your own key. "
+             "Nothing on this page is a recording.")
+LIVE_PAGES = ("index.html",)
+# Every page of the site carries this, so a rebuild knows the folder is an earlier build of it.
+SITE_MARK = '<meta name="generator" content="issue-to-pr site">'
+# GitHub Pages cannot send headers, so the policy is a <meta> on each page.
+LIVE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
+            "connect-src 'none'; form-action 'none'; base-uri 'none'")
+# The run pages draw the limits' dimension lines with inline widths; no page of the replay runs a script.
+REPLAY_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; form-action 'none'; base-uri 'none'"
 MODEL_NAMES = {"anthropic:claude-opus-5-5": "Claude Opus 5.5", "anthropic:claude-haiku-5-5": "Claude Haiku 5.5"}
-STATIC = ("theme.css", "fonts/martian-mono-latin.woff2", "fonts/red-hat-text-latin.woff2",
+STATIC = ("theme.css", "install.js", "fonts/martian-mono-latin.woff2", "fonts/red-hat-text-latin.woff2",
           "fonts/OFL-MartianMono.txt", "fonts/OFL-RedHatText.txt")
 _RUN_PATH = re.compile(r"^/runs/(\d{8}-\d{6}-[0-9a-f]{6})(/change\.patch|/trajectory\.jsonl)?$")
 
@@ -284,8 +304,10 @@ def headline(replays: list[Replay]) -> dict[str, Any]:
 
 def site_path(app_path: str) -> str:
     """Where the web app's page at `app_path` is in the static site."""
-    if app_path == "/replay":
+    if app_path == "/use":
         return "index.html"
+    if app_path == "/replay":
+        return "replay/index.html"
     if app_path == "/":
         return "runs/index.html"
     if app_path == "/runs/new":
@@ -362,6 +384,38 @@ def _form_context(manifest: dict[str, Any], replays: list[Replay]) -> dict[str, 
     }
 
 
+def picks(replays: list[Replay]) -> list[dict[str, Any]]:
+    """The recorded runs the front door points at: the benchmark issues the hidden tests resolved, then the demo."""
+    chosen = [r for r in replays if r.grade is not None and r.grade["resolved"]][:2]
+    chosen += [r for r in replays if r.grade is None and not r.stand_in][:1]
+    out = []
+    for r in chosen:
+        cost = f"${r.run['cost_usd']:.2f}" if r.run.get("cost_usd") is not None else "cost not known"
+        if r.grade is not None:
+            src = source_view(r.entry) or {}
+            what = (f"{src.get('repository')}#{src.get('issue')}: verified by the runner and resolved by the hidden tests, "
+                    f"{r.model}, {cost}")
+        else:
+            what = f"the bundled demo issue, {r.model}, {cost}"
+        out.append({"id": r.id, "run": r.run, "what": what})
+    return out
+
+
+def front_door(project: str, replays: list[Replay]) -> Page:
+    """The live install page: use it on your repository, then see a recorded run, then run it yourself."""
+    defaults = {"label": wf.DEFAULT_LABEL, "model": wf.DEFAULT_MODEL, "effort": wf.DEFAULT_EFFORT,
+                "max_usd": wf.DEFAULT_MAX_USD, "ref": wf.DEFAULT_REF}
+    return Page("index.html", "install.html", {
+        "live": {"repository": project, "quick_start": f"{project}#quick-start", "band": LIVE_BAND},
+        "csp": LIVE_CSP,
+        "workflow": wf.render(), "template": wf.TEMPLATE, "defaults": defaults,
+        "models": wf.model_prices(), "efforts": wf.EFFORTS,
+        "numbers": headline(replays), "picks": picks(replays),
+        "links": {"prices": f"{project}/blob/main/src/issue_to_pr/llm/prices.json",
+                  "results": f"{project}/blob/main/RESULTS.md", "action": f"{project}/blob/main/action.yml"},
+    })
+
+
 def pages(manifest: dict[str, Any], replays: list[Replay]) -> list[Page]:
     project = manifest["project"]["repository"].rstrip("/")
     common = {"repository": project, "quick_start": f"{project}#quick-start"}
@@ -371,7 +425,8 @@ def pages(manifest: dict[str, Any], replays: list[Replay]) -> list[Page]:
     rows = register_rows([r.run for r in newest], {r.id: v for r in replays if (v := r.last_verdict())}, time.time())
     by_id = {row.run["id"]: row for row in rows}
     out = [
-        Page("index.html", "landing.html", {
+        front_door(project, replays),
+        Page("replay/index.html", "landing.html", {
             "replay": {**common, "band": band(replays)},
             "replays": replays, "sources": sources, "grades": grades, "rows": by_id,
             "numbers": headline(replays),
@@ -402,7 +457,8 @@ def _prepare(out: Path) -> None:
     """Empty the output folder, but only if it is empty already or holds an earlier replay."""
     if out.exists():
         index = out / "index.html"
-        earlier = index.is_file() and NOT_LIVE in index.read_text(encoding="utf-8", errors="replace")
+        text = index.read_text(encoding="utf-8", errors="replace") if index.is_file() else ""
+        earlier = SITE_MARK in text or NOT_LIVE in text
         if any(out.iterdir()) and not earlier:
             raise ReplayError(f"{out} is not empty and is not an earlier replay, so it was left alone.")
         shutil.rmtree(out)
@@ -423,7 +479,7 @@ def build_site(out: Path, data_dir: Path = DATA_DIR) -> list[Path]:
     for page in pages(manifest, replays):
         target = out / page.path
         target.parent.mkdir(parents=True, exist_ok=True)
-        html = env.get_template(page.template).render(link=linker(page.path), **page.context)
+        html = env.get_template(page.template).render(link=linker(page.path), **{"csp": REPLAY_CSP, **page.context})
         target.write_text(html, encoding="utf-8")
         written.append(target)
     for r in replays:
@@ -460,8 +516,10 @@ class _Refs(HTMLParser):
                 self.ids.add(value)
 
 
-def check_site(out: Path) -> list[str]:
-    """Every local link and asset resolves, no path is absolute, and every page carries the replay band."""
+def check_site(out: Path, live: tuple[str, ...] = LIVE_PAGES) -> list[str]:
+    """Every local link and asset resolves, no path is absolute, the live pages carry the live band and
+    every other page the replay band, every page has a Content-Security-Policy, and no page runs an
+    inline or third-party script."""
     root = out.resolve()
     problems: list[str] = []
     ids: dict[Path, set[str]] = {}
@@ -471,8 +529,23 @@ def check_site(out: Path) -> list[str]:
         parser = _Refs()
         parser.feed(text)
         ids[html], refs[html] = parser.ids, parser.refs
-        if 'class="replay-band"' not in text or NOT_LIVE not in text:
-            problems.append(f"{html.relative_to(root)}: no replay band saying '{NOT_LIVE}'")
+        where = html.relative_to(root).as_posix()
+        replay_band = 'class="replay-band"' in text and NOT_LIVE in text
+        if where in live:
+            if 'class="live-band"' not in text:
+                problems.append(f"{where}: a live page without the live band")
+            if 'class="replay-band"' in text or NOT_LIVE in text:
+                problems.append(f"{where}: a live page carries the replay band")
+        elif not replay_band:
+            problems.append(f"{where}: no replay band saying '{NOT_LIVE}'")
+        if 'http-equiv="Content-Security-Policy"' not in text:
+            problems.append(f"{where}: no Content-Security-Policy")
+        for tag in re.findall(r"<script\b[^>]*>", text, re.IGNORECASE):
+            src = re.search(r'\bsrc="([^"]*)"', tag)
+            if src is None:
+                problems.append(f"{where}: an inline script")
+            elif urlsplit(src.group(1)).scheme or src.group(1).startswith("//"):
+                problems.append(f"{where}: a third-party script {src.group(1)}")
     for css in sorted(root.rglob("*.css")):
         refs[css] = re.findall(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", css.read_text(encoding="utf-8"))
     for page, values in refs.items():

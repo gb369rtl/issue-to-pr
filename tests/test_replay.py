@@ -42,8 +42,8 @@ def text(site: Path, path: str) -> str:
 def test_the_committed_data_builds_every_page(site):
     _, replays = load(DATA)
     assert len(replays) == 6
-    expected = ["index.html", "runs/index.html", "runs/new/index.html", "static/theme.css",
-                "static/fonts/red-hat-text-latin.woff2", "static/fonts/martian-mono-latin.woff2"]
+    expected = ["index.html", "replay/index.html", "runs/index.html", "runs/new/index.html", "static/theme.css",
+                "static/install.js", "static/fonts/red-hat-text-latin.woff2", "static/fonts/martian-mono-latin.woff2"]
     for r in replays:
         expected += [f"runs/{r.id}/index.html", f"runs/{r.id}/change.patch", f"runs/{r.id}/trajectory.jsonl"]
     for path in expected:
@@ -53,8 +53,10 @@ def test_the_committed_data_builds_every_page(site):
 
 def test_every_page_is_labelled_and_links_relatively(site):
     pages = sorted(site.rglob("*.html"))
-    assert len(pages) == 9
-    for page in pages:
+    assert len(pages) == 10
+    front = site / "index.html"  # live, so it carries the live band instead (tests/test_install_page.py)
+    assert front in pages and not re.search(r'(?:href|src|action)="/', front.read_text(encoding="utf-8"))
+    for page in [p for p in pages if p != front]:
         html = page.read_text(encoding="utf-8")
         band = re.search(r'<p class="replay-band"><span>([^<]+)</span>', html)
         assert band and band.group(1).endswith(f"{NOT_LIVE}."), page
@@ -120,7 +122,7 @@ def test_the_new_run_form_is_shown_as_recorded_and_disabled(site):
 
 
 def test_the_landing_page_leads_with_numbers_computed_from_the_runs(site):
-    page = text(site, "index.html")
+    page = text(site, "replay/index.html")
     for expected in ("5 of 5", "2 of 5 (95% interval 12–77%)", "$1.38 in all, $0.28 an issue, $0.69 a resolved one",
                      "8.3 min for the agent; 13.6 min in all", "resolved in 2 attempts, 10 tool calls, $0.10, 38.5 s",
                      "docker compose up --build", "https://github.com/gb369rtl/issue-to-pr#the-problem",
@@ -129,13 +131,14 @@ def test_the_landing_page_leads_with_numbers_computed_from_the_runs(site):
     # Every replay is listed, each linking to its page.
     _, replays = load(DATA)
     for r in replays:
-        assert f'href="runs/{r.id}/index.html"' in page
+        assert f'href="../runs/{r.id}/index.html"' in page
 
 
 def test_links_are_relative_to_the_page():
     link = linker("runs/x/index.html")
     assert link("/") == "../index.html"
-    assert link("/replay") == "../../index.html"
+    assert link("/replay") == "../../replay/index.html"
+    assert link("/use") == "../../index.html"
     assert link("/static/theme.css") == "../../static/theme.css"
     assert link(f"/runs/{DEMO_RUN}/change.patch") == f"../{DEMO_RUN}/change.patch"
     assert linker("index.html")("/runs/new") == "runs/new/index.html"
@@ -199,7 +202,7 @@ def test_the_committed_data_is_small_and_holds_nothing_private():
 
 def test_the_cli_builds_the_site(tmp_path, capsys):
     assert main(["replay", "build", "--data", str(DATA), "--out", str(tmp_path / "site")]) == 0
-    assert "9 pages" in capsys.readouterr().out
+    assert "10 pages" in capsys.readouterr().out
 
 
 def test_the_app_keeps_its_own_paths_and_no_band(tmp_path):
@@ -207,7 +210,8 @@ def test_the_app_keeps_its_own_paths_and_no_band(tmp_path):
     client = TestClient(create_viewer(store.path))
     for path in ("/", f"/runs/{run_id}", "/runs/new"):
         html = client.get(path).text
-        assert "replay-band" not in html and 'id="hidden-tests"' not in html
+        assert "replay-band" not in html and "live-band" not in html and 'id="hidden-tests"' not in html
+        assert "Content-Security-Policy" not in html and ">Use it<" not in html
         assert 'href="/static/theme.css"' in html
     assert 'href="/runs/new"' in client.get("/").text
     assert 'action="/runs"' in client.get("/runs/new").text

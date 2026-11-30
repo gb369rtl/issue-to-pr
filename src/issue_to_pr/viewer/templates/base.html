@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if csp %}<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+  <meta name="generator" content="issue-to-pr site">
+  {% endif %}<meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}issue-to-pr{% endblock %}</title>
   <link rel="preload" href="{{ link('/static/fonts/red-hat-text-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ link('/static/theme.css') }}">
@@ -10,15 +12,18 @@
 <body>
   <a class="skip" href="#content">Skip to content</a>
   {% if replay %}
-  <p class="replay-band"><span>{{ replay.band }}</span> <a href="{{ replay.quick_start }}">Run it yourself</a></p>
+  <p class="replay-band"><span>{{ replay.band }}</span> <span class="band-links"><a href="{{ link('/use') }}">Use it on your repository</a> · <a href="{{ replay.quick_start }}">Run it yourself</a></span></p>
+  {% elif live %}
+  <p class="live-band"><span><strong>Live.</strong> {{ live.band }}</span> <a href="{{ link('/replay') }}">See a recorded run</a></p>
   {% endif %}
   <main class="sheet">
-    <div class="ticks-top" aria-hidden="true">{% for c in "ABCDEF" %}<span class="tick" style="left: calc(var(--zone) * {{ loop.index0 }} + var(--zone) / 2)">{{ c }}</span>{% endfor %}</div>
-    <div class="ticks-left" aria-hidden="true">{% for r in range(1, 9) %}<span class="tick" style="top: calc(var(--zone) * {{ r - 1 }} + var(--zone) / 2)">{{ r }}</span>{% endfor %}</div>
+    <div class="ticks-top" aria-hidden="true">{% for c in "ABCDEF" %}<span class="tick">{{ c }}</span>{% endfor %}</div>
+    <div class="ticks-left" aria-hidden="true">{% for r in range(1, 9) %}<span class="tick">{{ r }}</span>{% endfor %}</div>
     <nav class="strip" aria-label="Main">
-      <a class="mark" href="{{ link('/replay' if replay else '/') }}">issue-to-pr</a>
+      <a class="mark" href="{{ link('/use' if (replay or live) else '/') }}">issue-to-pr</a>
       <span class="links">
-        {% if replay %}<a href="{{ link('/replay') }}"{% if nav == "home" %} aria-current="page"{% endif %}>Replay</a>{% endif %}
+        {% if replay or live %}<a href="{{ link('/use') }}"{% if nav == "use" %} aria-current="page"{% endif %}>Use it</a>
+        <a href="{{ link('/replay') }}"{% if nav == "home" %} aria-current="page"{% endif %}>Replay</a>{% endif %}
         <a href="{{ link('/') }}"{% if nav == "runs" %} aria-current="page"{% endif %}>Runs</a>
         <a href="{{ link('/runs/new') }}"{% if nav == "new" %} aria-current="page"{% endif %}>New run</a>
       </span>

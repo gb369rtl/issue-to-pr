@@ -111,8 +111,9 @@
     <div class="cells">
       <div class="cell"><span class="label">The most a run can cost</span><span class="value"><span data-cap-echo>${{ defaults.max_usd }}</span>, your cap</span></div>
       <div class="cell"><span class="label">GitHub's runner minutes</span><span class="value">free on public repositories</span></div>
-      {% if numbers.bench %}<div class="cell"><span class="label">Measured: {{ numbers.bench.n }} real issues, {{ numbers.bench.model }}, {{ numbers.bench.effort }} effort</span><span class="value">{{ numbers.bench.per_issue }} an issue</span></div>{% endif %}
-      {% if numbers.demo %}<div class="cell"><span class="label">Measured: the bundled demo issue, {{ numbers.demo.model }}</span><span class="value">{{ numbers.demo.cost }}</span></div>{% endif %}
+      {% for m in measured %}<div class="cell"><span class="label">Measured: {{ m.what }}, {{ m.model }}, {{ m.effort }} effort</span><span class="value">{{ m.cost }}</span></div>{% endfor %}
+      {% if numbers.demo %}<div class="cell"><span class="label">Measured: the bundled demo issue, {{ numbers.demo.model }}, {{ numbers.demo.effort }} effort</span><span class="value">{{ numbers.demo.cost }}</span></div>{% endif %}
+      {% if numbers.bench %}<div class="cell wide"><span class="label">Measured: {{ numbers.bench.n }} real issues from public repositories, {{ numbers.bench.model }}, {{ numbers.bench.effort }} effort</span><span class="value">{{ numbers.bench.per_issue }} an issue</span></div>{% endif %}
     </div>
   </div>
   <p class="hint">Before every model call the run adds the last call's cost to what it has spent, and stops if that would pass the cap. A call can still cost more than the one before by more than what is left, so the cap is a ceiling with a margin of about one call. On a private repository a run counts against your plan's Actions minutes; the job's time limit is 60 minutes. <a href="{{ links.results }}">RESULTS.md</a> has every measured run.</p>

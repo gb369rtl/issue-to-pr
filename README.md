@@ -113,7 +113,7 @@ The run is paid on your key. Prices per million tokens, from `src/issue_to_pr/ll
 
 Claude Haiku 5.5's prices are for prompts up to 100,000 tokens; above that they are $0.50 and $2.50.
 
-The cap, `max-usd` (default $0.50), is checked before every model call: the run stops when the spend so far plus the last call's cost would pass it, since a conversation only grows and the next call rarely costs less. A call can still cost more than the one before by more than what is left, so the cap is a ceiling with a margin of about one call. What runs have cost is in [RESULTS.md](RESULTS.md): Claude Opus 5.5 at low effort spent $0.09 to $0.38 a run on five real issues, and $0.10 on the bundled demo.
+The cap, `max-usd` (default $0.50), is checked before every model call: the run stops when the spend so far plus the last call's cost would pass it, since a conversation only grows and the next call rarely costs less. A call can still cost more than the one before by more than what is left, so the cap is a ceiling with a margin of about one call. What runs have cost is in [RESULTS.md](RESULTS.md): through the Action itself, Claude Haiku 5.5 at high effort fixed the bundled demo issue for $0.0021 (one run, with GitHub faked and the model real); Claude Opus 5.5 at low effort spent $0.09 to $0.38 a run on five real issues, and $0.10 on the bundled demo.
 
 The runner's minutes are GitHub's: free on public repositories with GitHub-hosted runners, and counted against your plan's minutes on private ones. The sandbox image is built on every run, and the job's time limit is 60 minutes.
 

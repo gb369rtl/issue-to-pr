@@ -15,7 +15,7 @@ import yaml
 
 from issue_to_pr.github import workflow as wf
 from issue_to_pr.llm.prices import price_for
-from issue_to_pr.viewer.replay import NOT_LIVE, build_site, check_site, load
+from issue_to_pr.viewer.replay import NOT_LIVE, ReplayError, build_site, check_site, load, measured
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "replay" / "data"
@@ -162,3 +162,27 @@ def test_the_page_script_writes_the_same_file_and_refuses_the_same_values_as_the
         expected = sorted(wf.problems(values))
         assert js["problems"] == expected, case
         assert js["text"] == (None if expected else wf.render(values)), case
+
+
+SMOKE = ROOT / "results" / "action-smoke-2026-11-30"
+
+
+def test_the_measured_action_run_is_quoted_from_its_committed_trajectory(page, tmp_path):
+    run = json.loads((SMOKE / "trajectory.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert run["model"] == "claude-haiku-5-5" and run["status"] == "resolved"
+    cell = re.search(r"Measured: the bundled demo issue, through the GitHub Action, Claude Haiku 5.5, high effort"
+                     r'</span><span class="value">([^<]+)<', page)
+    assert cell and cell.group(1) == f"${run['cost_usd']:.4f}"
+    manifest = json.loads((DATA / "replays.json").read_text(encoding="utf-8"))
+    with pytest.raises(ReplayError, match="needs its trajectory"):
+        measured({"measured": [{"what": "x", "trajectory": "missing.jsonl"}]}, tmp_path)
+    assert measured(manifest, DATA)[0]["cost"] == cell.group(1)
+
+
+def test_the_kept_action_run_holds_nothing_private():
+    files = sorted(p for p in SMOKE.iterdir() if p.is_file())
+    assert {p.name for p in files} >= {"trajectory.jsonl", "change.patch", "summary.md", "log.txt", "comments.json"}
+    for p in files:
+        body = p.read_text(encoding="utf-8")
+        assert not re.search(r"sk-ant-|budget-gate|gh[pousr]_[A-Za-z0-9]{8}|/home/(?!agent/)|/Users/|@gmail|"
+                             r"BEGIN [A-Z ]*PRIVATE KEY", body), p

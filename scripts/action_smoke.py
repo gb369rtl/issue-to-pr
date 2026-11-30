@@ -9,12 +9,16 @@ set. The entry point runs as a separate process with the environment a workflow 
 as in tests/test_action_e2e.py, and needs Docker for the sandbox.
 
 It prints the action's log, the comments it posted, the pull request's body and the step outputs.
+With --keep DIR it also copies the run's artifact there (the trajectory, the patch and the summary,
+as the action uploads them, already redacted), with the log, comments and outputs beside them.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -22,9 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from action_support import ISSUE, make_remote  # noqa: E402 - after the path is set
-from fake_github import FakeGitHub  # noqa: E402
-from test_action_e2e import run_action  # noqa: E402
+from action_support import ISSUE, make_remote
+from fake_github import FakeGitHub
+from test_action_e2e import run_action
 
 
 def main() -> int:
@@ -33,6 +37,7 @@ def main() -> int:
     parser.add_argument("--effort", default="high")
     parser.add_argument("--max-usd", default="0.05")
     parser.add_argument("--max-minutes", default="10")
+    parser.add_argument("--keep", type=Path, default=None, help="copy the run's artifact and texts to this folder")
     args = parser.parse_args()
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not key:
@@ -56,6 +61,16 @@ def main() -> int:
             print("=== pull request ===")
             print(pr["body"].replace(key, "***"))
         print("=== outputs ===", ran.outputs)
+        if args.keep is not None:
+            args.keep.mkdir(parents=True, exist_ok=True)
+            artifact = ran.runner_temp / "issue-to-pr" / "artifact"
+            for item in artifact.iterdir() if artifact.is_dir() else []:
+                shutil.copyfile(item, args.keep / item.name)
+            texts = {"log.txt": ran.out, "comments.json": json.dumps([c["body"] for c in fake.made("POST", "/issues/7/comments")], indent=1),
+                     "outputs.json": json.dumps(ran.outputs, indent=1)}
+            for name, text in texts.items():
+                (args.keep / name).write_text(text.replace(key, "***") + "\n", encoding="utf-8")
+            print(f"kept in {args.keep}")
         return ran.code
 
 

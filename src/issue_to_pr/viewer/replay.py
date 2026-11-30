@@ -401,7 +401,25 @@ def picks(replays: list[Replay]) -> list[dict[str, Any]]:
     return out
 
 
-def front_door(project: str, replays: list[Replay]) -> Page:
+def measured(manifest: dict[str, Any], data_dir: Path = DATA_DIR) -> list[dict[str, Any]]:
+    """Runs measured outside the replay that the install page quotes (a real run of the GitHub Action on the
+    demo issue), read from the trajectory committed with them, so the page cannot drift from the evidence."""
+    out = []
+    for entry in manifest.get("measured", []):
+        path = (data_dir / entry["trajectory"]).resolve()
+        if not path.is_file():
+            raise ReplayError(f"{path} is missing: the measured run in replays.json needs its trajectory.")
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        run = lines[0]
+        config = next((json.loads(s.get("arguments") or "{}") for s in lines[1:] if s.get("kind") == "config"), {})
+        spec = config.get("model") or f"{run.get('provider')}:{run.get('model')}"
+        cost = run.get("cost_usd")
+        out.append({"what": entry["what"], "model": MODEL_NAMES.get(spec, spec), "effort": config.get("effort", "—"),
+                    "cost": f"${cost:.4f}" if cost is not None else "not known", "status": run.get("status")})
+    return out
+
+
+def front_door(project: str, replays: list[Replay], runs_measured: list[dict[str, Any]] | None = None) -> Page:
     """The live install page: use it on your repository, then see a recorded run, then run it yourself."""
     defaults = {"label": wf.DEFAULT_LABEL, "model": wf.DEFAULT_MODEL, "effort": wf.DEFAULT_EFFORT,
                 "max_usd": wf.DEFAULT_MAX_USD, "ref": wf.DEFAULT_REF}
@@ -410,13 +428,13 @@ def front_door(project: str, replays: list[Replay]) -> Page:
         "csp": LIVE_CSP,
         "workflow": wf.render(), "template": wf.TEMPLATE, "defaults": defaults,
         "models": wf.model_prices(), "efforts": wf.EFFORTS,
-        "numbers": headline(replays), "picks": picks(replays),
+        "numbers": headline(replays), "picks": picks(replays), "measured": runs_measured or [],
         "links": {"prices": f"{project}/blob/main/src/issue_to_pr/llm/prices.json",
                   "results": f"{project}/blob/main/RESULTS.md", "action": f"{project}/blob/main/action.yml"},
     })
 
 
-def pages(manifest: dict[str, Any], replays: list[Replay]) -> list[Page]:
+def pages(manifest: dict[str, Any], replays: list[Replay], data_dir: Path = DATA_DIR) -> list[Page]:
     project = manifest["project"]["repository"].rstrip("/")
     common = {"repository": project, "quick_start": f"{project}#quick-start"}
     sources = {r.id: source_view(r.entry) for r in replays}
@@ -425,7 +443,7 @@ def pages(manifest: dict[str, Any], replays: list[Replay]) -> list[Page]:
     rows = register_rows([r.run for r in newest], {r.id: v for r in replays if (v := r.last_verdict())}, time.time())
     by_id = {row.run["id"]: row for row in rows}
     out = [
-        front_door(project, replays),
+        front_door(project, replays, measured(manifest, data_dir)),
         Page("replay/index.html", "landing.html", {
             "replay": {**common, "band": band(replays)},
             "replays": replays, "sources": sources, "grades": grades, "rows": by_id,
@@ -476,7 +494,7 @@ def build_site(out: Path, data_dir: Path = DATA_DIR) -> list[Path]:
         shutil.copyfile(HERE / "static" / name, target)
         written.append(target)
     env = _environment(replays)
-    for page in pages(manifest, replays):
+    for page in pages(manifest, replays, data_dir):
         target = out / page.path
         target.parent.mkdir(parents=True, exist_ok=True)
         html = env.get_template(page.template).render(link=linker(page.path), **{"csp": REPLAY_CSP, **page.context})

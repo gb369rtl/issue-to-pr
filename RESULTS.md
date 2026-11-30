@@ -2,6 +2,24 @@
 
 Only measured numbers go in this file. Anything not yet measured says so, with the reason.
 
+## 2026-11-30: the GitHub Action, and one real run of it with Claude Haiku 5.5
+
+issue-to-pr now also runs as a GitHub Action in the user's own repository, with their own Anthropic key ([Use it on your repository](README.md#use-it-on-your-repository)). Everything below was measured on the Linux server described further down; nothing has run on GitHub's own runners yet.
+
+| What | Result |
+|---|---|
+| Test suite | 225 of 225 passed, including the 24 Docker tests (`uv run pytest`, 2026-11-30, Python 3.15.2); 167 before the Action and the install page |
+| The Action's entry point end to end, run as a runner runs it (the first test through `action.yml`'s own script), against a local bare repository, a fake GitHub API and a fake Anthropic API over HTTP, with the real Docker sandbox and verdict (`tests/test_action_e2e.py`) | a labelled issue became the branch `issue-to-pr/issue-7` with one commit, a draft pull request whose body leads with the runner's verdict, and two comments; a fix that fails the tests opened nothing, and the comment said "the tests did not pass with its fix"; with calls priced at $0.3001 each, the $0.50 cap stopped the run after one call; an issue the agent could not reproduce, and an account whose "credit balance is too low", were each told so in a sentence |
+| The fake `sk-ant-test-...` key, looked for after each of those runs | in none of: the process's output, the step outputs and job summary, the files the run wrote (the run database and the artifact), the requests sent to GitHub, the request bodies sent to Anthropic, the remote's history, and the sandbox images' build history |
+| **One real run:** the entry point on the bundled demo issue with **Claude Haiku 5.5** at high effort and a $0.05 cap; GitHub faked and the remote a local bare repository, the model real, its calls through the local proxy that prices them (`scripts/action_smoke.py`) | **verified** by the runner in a fresh container on the first attempt, after 5 model calls and 8 tool calls; the whole suite (18 tests) passed after the fix. It added its cases to the existing `test_format`, so the pull request opened **held for review**, although that test's original version still passes against the fix. **Cost: $0.0021** (12 uncached input tokens, 19,676 read from the cache, 8,568 written to it, and 1,679 output tokens). The patch, the trajectory, the comments and the log are in [results/action-smoke-2026-11-30/](results/action-smoke-2026-11-30/) |
+| The same path on real GitHub | not measured: it needs a test repository with issues to label |
+
+One run on the bundled demo is a smoke test, not a resolve rate: the demo is small and its bug is seeded. It shows the Action's whole path working with a real model, and what a small issue costs on Claude Haiku 5.5 at these prices. The Opus 5.5 runs below spent $0.09 to $0.38 an issue on real repositories.
+
+Not measured here on purpose: how long a run takes, here or on GitHub's runners. Several projects share this server, so a time would describe the neighbours; on GitHub it needs the test repository.
+
+The machine is the one in the "2026-11-27: the web app, on the Linux server" block.
+
 ## 2026-11-27: the first real issues, with Claude Opus 5.5
 
 Five fresh issues from [SWE-rebench](https://swe-rebench.com/), each from a different repository, run by issue-to-pr with **Claude Opus 5.5 at low effort** in the Docker sandbox, then graded by SWE-rebench's own harness with the hidden tests the agent never saw. On the Linux server below, through a local proxy that priced every call. The patches, the runner's records, the task list and the harness's grade are in [results/bench-2026-11-27/](results/bench-2026-11-27/).
@@ -116,4 +134,4 @@ These are properties of the build, measured on the machine below. They are not a
 
 ## Model
 
-None on the laptop (2026-11-20). On 2026-11-27 the real runs used `anthropic:claude-opus-5-5` at effort `low` and, for one attempt, `anthropic:claude-haiku-5-5` (blocks above); the run records name the provider, model and effort for every number.
+None on the laptop (2026-11-20). On 2026-11-27 the real runs used `anthropic:claude-opus-5-5` at effort `low` and, for one attempt, `anthropic:claude-haiku-5-5`; on 2026-11-30 the one run of the GitHub Action used `anthropic:claude-haiku-5-5` at effort `high` (blocks above). The run records name the provider, model and effort for every number.

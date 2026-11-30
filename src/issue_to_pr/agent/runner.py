@@ -38,6 +38,10 @@ class Budget:
     max_steps_per_attempt: int = 120
     max_attempts: int = 3
     max_total_tokens: int | None = 6_000_000
+    # Also stop when the next model call would probably pass max_usd: the spend so far plus the
+    # last call's cost (the conversation only grows, so the next call rarely costs less). Used where
+    # the money is someone else's, as in the GitHub Action, so the cap is a ceiling, not a trigger.
+    stop_before_cap: bool = False
 
 
 @dataclass(frozen=True)
@@ -149,6 +153,7 @@ async def run_issue(
     steps_in_attempt = 0
     tool_calls = 0
     nudges = 0
+    last_call_usd = 0.0
     status, reason = "error", ""
     submission: Submission | None = None
     verdict: Verdict | None = None
@@ -187,6 +192,12 @@ async def run_issue(
                 if budget.max_usd is not None and usage.cost_usd is not None and usage.cost_usd >= budget.max_usd:
                     status, reason = "out_of_budget", f"cost limit of ${budget.max_usd:.2f} reached"
                     break
+                if (budget.stop_before_cap and budget.max_usd is not None and usage.cost_usd is not None
+                        and usage.cost_usd + last_call_usd > budget.max_usd):
+                    status, reason = "out_of_budget", (
+                        f"cost limit of ${budget.max_usd:.2f} reached: ${usage.cost_usd:.4f} spent, and the next "
+                        f"call would pass the limit (the last one cost ${last_call_usd:.4f})")
+                    break
                 total_tokens = usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
                 if budget.max_total_tokens is not None and total_tokens >= budget.max_total_tokens:
                     status, reason = "out_of_budget", f"token limit of {budget.max_total_tokens} reached"
@@ -208,6 +219,7 @@ async def run_issue(
                     llm.complete, system=SYSTEM, messages=messages, tools=tools, effort=effort
                 )
                 usage = usage + response.usage
+                last_call_usd = response.usage.cost_usd or 0.0
                 step(
                     "model",
                     response.model,

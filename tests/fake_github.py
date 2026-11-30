@@ -1,9 +1,17 @@
-"""A fake GitHub REST API for tests: records every call and answers like the real one."""
+"""A fake GitHub REST API for tests: records every call and answers like the real one.
+
+In process it is an httpx transport (`fake.transport()`); for a program run as a subprocess,
+`with fake.serve() as url:` answers the same routes over real HTTP on 127.0.0.1.
+"""
 
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import httpx
@@ -19,6 +27,10 @@ class FakeGitHub:
     permissions: dict[str, str] = field(default_factory=dict)
     timeline: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
+    # Answers for the next POST /pulls, in order, before the normal 201: (status, body).
+    pull_errors: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
+    headers: list[dict[str, str]] = field(default_factory=list)
+    raw_bodies: list[bytes] = field(default_factory=list)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -27,10 +39,13 @@ class FakeGitHub:
         body = json.loads(request.content) if request.content else None
         path = request.url.path
         self.calls.append((request.method, path, body))
+        self.headers.append(dict(request.headers))
+        self.raw_bodies.append(bytes(request.content or b""))
         base = f"/repos/{self.owner}/{self.repo}"
         n = self.issue.get("number")
         if request.method == "GET" and path == base:
-            return httpx.Response(200, json={"default_branch": "main", "clone_url": self.clone_url})
+            return httpx.Response(200, json={"default_branch": "main", "clone_url": self.clone_url,
+                                             "full_name": f"{self.owner}/{self.repo}"})
         if request.method == "GET" and path == f"{base}/issues/{n}":
             return httpx.Response(200, json=self.issue)
         if request.method == "GET" and path == f"{base}/issues/{n}/comments":
@@ -43,7 +58,11 @@ class FakeGitHub:
             user = path.split("/")[-2]
             return httpx.Response(200, json={"permission": self.permissions.get(user, "read")})
         if request.method == "POST" and path == f"{base}/pulls":
-            return httpx.Response(201, json={"number": 99, "html_url": f"https://github.com/{self.owner}/{self.repo}/pull/99"})
+            if self.pull_errors:
+                status, error = self.pull_errors.pop(0)
+                return httpx.Response(status, json=error)
+            return httpx.Response(201, json={"number": 99, "html_url": f"https://github.com/{self.owner}/{self.repo}/pull/99",
+                                             "draft": bool((body or {}).get("draft"))})
         if request.method == "POST" and path == f"{base}/issues/{n}/comments":
             return httpx.Response(201, json={"id": 1})
         if request.method == "DELETE" and path.startswith(f"{base}/issues/{n}/labels/"):
@@ -54,3 +73,35 @@ class FakeGitHub:
 
     def made(self, method: str, suffix: str) -> list[Any]:
         return [body for m, p, body in self.calls if m == method and p.endswith(suffix)]
+
+    @contextmanager
+    def serve(self) -> Iterator[str]:
+        """Answer over HTTP on a free local port; yields the base URL (for GITHUB_API_URL)."""
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                content = self.rfile.read(length) if length else b""
+                request = httpx.Request(self.command, f"http://fake{self.path}", headers=dict(self.headers), content=content)
+                response = fake.handle(request)
+                data = response.content
+                self.send_response(response.status_code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_DELETE = do_PATCH = do_PUT = _answer
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}"
+        finally:
+            server.shutdown()
+            server.server_close()

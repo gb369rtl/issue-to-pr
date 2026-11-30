@@ -68,13 +68,13 @@ class WorkerConfig:
     transport: httpx.BaseTransport | None = None  # tests swap in a fake GitHub
 
 
-def _git_env(token: str) -> dict[str, str]:
+def _git_env(token: str, server_url: str = "https://github.com") -> dict[str, str]:
     """Pass the token as an HTTP header through the environment, never in a URL, argument or config file."""
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     env = dict(os.environ)
     env.update(
         GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+        GIT_CONFIG_KEY_0=f"http.{server_url.rstrip('/')}/.extraheader",
         GIT_CONFIG_VALUE_0=f"AUTHORIZATION: basic {basic}",
         GIT_TERMINAL_PROMPT="0",
     )
@@ -86,6 +86,23 @@ def _git(cwd: Path, *args: str, env: dict[str, str], input: bytes | None = None)
     if done.returncode != 0:
         raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode('utf-8', 'replace')[-1000:]}")
     return done.stdout.decode("utf-8", "replace")
+
+
+def push_fix(clone: Path, *, branch: str, default_branch: str, patch: str, message: list[str],
+             author: tuple[str, str], env: dict[str, str]) -> None:
+    """Commit the verified patch on its own branch and push that branch, and only that branch.
+
+    The branch is the issue's own (one per issue); pushing to the default branch is refused here,
+    whatever the caller asks. The commit message is the runner's text: no model output enters git history.
+    """
+    if branch.strip("/") in ("", default_branch) or branch in ("main", "master"):
+        raise ValueError(f"refusing to push to {branch!r}: a fix goes on its own branch, never the default one")
+    ident = ["-c", f"user.name={author[0]}", "-c", f"user.email={author[1]}", "-c", "commit.gpgsign=false"]
+    _git(clone, "switch", "-c", branch, env=env)
+    _git(clone, "apply", "--index", "--whitespace=nowarn", "-", env=env, input=patch.encode("utf-8"))
+    paragraphs = [arg for text in message for arg in ("-m", text)]
+    _git(clone, *ident, "commit", "-q", *paragraphs, env=env)
+    _git(clone, "push", "--force", "origin", f"HEAD:refs/heads/{branch}", env=env)
 
 
 def _skip(job: Job, gh: GitHub, cfg: WorkerConfig, data: dict[str, Any], found: list) -> dict[str, Any]:
@@ -164,17 +181,9 @@ def run_job(job: Job, token: str, cfg: WorkerConfig) -> dict[str, Any]:
             model = llm.spec
             if outcome.ready_for_pr:
                 branch = f"agent/issue-{job.number}"
-                ident = ["-c", f"user.name={cfg.bot_name}", "-c", f"user.email={cfg.bot_email}", "-c", "commit.gpgsign=false"]
-                _git(clone, "switch", "-c", branch, env=env)
-                _git(clone, "apply", "--index", "--whitespace=nowarn", "-", env=env, input=outcome.patch.encode("utf-8"))
-                # The commit message is the runner's own text; no model output goes into git history.
-                _git(
-                    clone, *ident, "commit", "-q",
-                    "-m", pr_title(job.number, issue.title),
-                    "-m", f"Verified by issue-to-pr run {outcome.result.run_id}.",
-                    env=env,
-                )
-                _git(clone, "push", "--force", "origin", f"HEAD:refs/heads/{branch}", env=env)
+                push_fix(clone, branch=branch, default_branch=info["default_branch"], patch=outcome.patch,
+                         message=[pr_title(job.number, issue.title), f"Verified by issue-to-pr run {outcome.result.run_id}."],
+                         author=(cfg.bot_name, cfg.bot_email), env=env)
                 pr = gh.open_pull_request(
                     head=branch,
                     base=info["default_branch"],

@@ -1,0 +1,37 @@
+# issue-to-pr: add the label "issue-to-pr" to an issue, and a coding agent
+# reproduces it with a failing test, fixes it in a sandbox with no network,
+# runs your tests and opens a draft pull request with the verdict, or
+# comments on the issue saying why it stopped. It runs on this repository's
+# runner with your own Anthropic key. https://gb369rtl.github.io/issue-to-pr/
+name: issue-to-pr
+
+on:
+  issues:
+    types: [labeled]
+
+# Only what a run needs: push its branch, open the pull request, comment.
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# One run per issue at a time.
+concurrency:
+  group: issue-to-pr-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    if: github.event.label.name == 'issue-to-pr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: gb369rtl/issue-to-pr@main
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          label: 'issue-to-pr'
+          model: claude-haiku-5-5
+          effort: high
+          max-usd: '0.50'
+          # Empty: python -m pytest, when the repository has pytest tests.
+          test-command: ''

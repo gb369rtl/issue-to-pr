@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -15,7 +16,20 @@ WRITE_PERMISSIONS = {"admin", "maintain", "write"}
 
 
 class GitHubError(RuntimeError):
-    pass
+    def __init__(self, text: str, status: int = 0, message: str = ""):
+        super().__init__(text)
+        self.status = status
+        self.message = message  # GitHub's own "message" field, when it sent one
+
+
+def _scrub(value: Any, redact: Callable[[str], str]) -> Any:
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: _scrub(v, redact) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scrub(v, redact) for v in value]
+    return value
 
 
 @dataclass
@@ -26,15 +40,26 @@ class GitHub:
     repo: str
     token: str
     client: httpx.Client
+    # Applied to every string this client sends (the GitHub Action passes one that removes secrets).
+    redact: Callable[[str], str] | None = field(default=None, repr=False)
 
     @property
     def base(self) -> str:
         return f"/repos/{self.owner}/{self.repo}"
 
     def _call(self, method: str, path: str, **kw: Any) -> Any:
+        if self.redact is not None and "json" in kw:
+            kw["json"] = _scrub(kw["json"], self.redact)
         resp = self.client.request(method, path, headers={**HEADERS, "Authorization": f"Bearer {self.token}"}, **kw)
         if resp.status_code >= 400:
-            raise GitHubError(f"{method} {path} -> {resp.status_code}: {resp.text[:500]}")
+            try:
+                data = resp.json() or {}
+                # A 422 often says why in errors[].message ("Draft pull requests are not supported ...").
+                details = [str(e.get("message") or "") for e in data.get("errors") or [] if isinstance(e, dict)]
+                message = " ".join(m for m in [str(data.get("message") or ""), *details] if m)
+            except (ValueError, AttributeError):
+                message = ""
+            raise GitHubError(f"{method} {path} -> {resp.status_code}: {resp.text[:500]}", resp.status_code, message)
         return resp.json() if resp.content else None
 
     def repository(self) -> dict[str, Any]:
@@ -74,13 +99,19 @@ class GitHub:
         except GitHubError:
             pass  # already removed
 
-    def open_pull_request(self, *, head: str, base: str, title: str, body: str) -> dict[str, Any]:
-        # Draft: CI that uses secrets should wait for a person to look first.
-        return self._call(
-            "POST",
-            f"{self.base}/pulls",
-            json={"head": head, "base": base, "title": title, "body": body, "draft": True, "maintainer_can_modify": True},
-        )
+    def open_pull_request(self, *, head: str, base: str, title: str, body: str, draft: bool = True) -> dict[str, Any]:
+        """Open the pull request, as a draft by default: CI that uses secrets should wait for a person to look first.
+
+        A private repository on a plan without draft pull requests answers 422; the pull request is then
+        opened as a normal one, and the result says so (`"draft_refused": True`).
+        """
+        payload = {"head": head, "base": base, "title": title, "body": body, "draft": draft, "maintainer_can_modify": True}
+        try:
+            return self._call("POST", f"{self.base}/pulls", json=payload)
+        except GitHubError as exc:
+            if not (draft and exc.status == 422 and "draft" in exc.message.lower()):
+                raise
+        return {**self._call("POST", f"{self.base}/pulls", json={**payload, "draft": False}), "draft_refused": True}
 
 
 def installation_token(creds: AppCredentials, installation_id: int, repo: str, client: httpx.Client) -> str:
@@ -95,5 +126,5 @@ def installation_token(creds: AppCredentials, installation_id: int, repo: str, c
     return resp.json()["token"]
 
 
-def new_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    return httpx.Client(base_url=API, timeout=30.0, transport=transport)
+def new_client(transport: httpx.BaseTransport | None = None, base_url: str = API) -> httpx.Client:
+    return httpx.Client(base_url=base_url, timeout=30.0, transport=transport)

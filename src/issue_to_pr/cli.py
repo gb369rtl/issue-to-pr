@@ -3,6 +3,8 @@
     issue-to-pr serve [--repos PATH ...]          # the UI: start runs, follow them, read the verdict
     issue-to-pr run --repo PATH --issue-file ISSUE.md [--model anthropic:claude-opus-5-5]
     issue-to-pr replay build --out _site          # recorded runs as static pages, no server
+    issue-to-pr workflow [--model claude-haiku-5-5] > .github/workflows/issue-to-pr.yml
+    issue-to-pr action                            # the GitHub Action's entry point (action.yml runs it)
 """
 
 from __future__ import annotations
@@ -224,6 +226,25 @@ def cmd_replay_add_grade(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_action(args: argparse.Namespace) -> int:
+    from .github.action import main as action_main
+
+    return action_main()
+
+
+def cmd_workflow(args: argparse.Namespace) -> int:
+    from .github.workflow import WorkflowValues, render
+
+    values = WorkflowValues(label=args.label, model=args.model.removeprefix("anthropic:"), effort=args.effort,
+                            max_usd=args.max_usd, test_command=args.test_command, ref=args.ref)
+    try:
+        sys.stdout.write(render(values))
+    except ValueError as exc:
+        print(f"issue-to-pr workflow: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="issue-to-pr", description="Turn an issue into a tested fix.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -326,6 +347,18 @@ def main(argv: list[str] | None = None) -> int:
                         help="a report.json from the harness's run_evaluation logs; repeat for several")
     rgrade.add_argument("--data", type=Path, default=Path("replay/data"))
     rgrade.set_defaults(func=cmd_replay_add_grade)
+    from .github import workflow as wf
+
+    action = sub.add_parser("action", help="the GitHub Action's entry point: run on the labelled issue in $GITHUB_EVENT_PATH")
+    action.set_defaults(func=cmd_action)
+    flow = sub.add_parser("workflow", help="print the workflow file that runs issue-to-pr as a GitHub Action")
+    flow.add_argument("--label", default=wf.DEFAULT_LABEL, help="the label that starts a run")
+    flow.add_argument("--model", default=wf.DEFAULT_MODEL, help=" | ".join(wf.MODELS))
+    flow.add_argument("--effort", default=wf.DEFAULT_EFFORT, help=" | ".join(wf.EFFORTS))
+    flow.add_argument("--max-usd", default=wf.DEFAULT_MAX_USD, help="the cost cap per run, in dollars")
+    flow.add_argument("--test-command", default="", help="how the tests run; empty: found from the repository")
+    flow.add_argument("--ref", default=wf.DEFAULT_REF, help="the version of the action: a branch, tag or commit")
+    flow.set_defaults(func=cmd_workflow)
     args = parser.parse_args(argv)
     return args.func(args)
 

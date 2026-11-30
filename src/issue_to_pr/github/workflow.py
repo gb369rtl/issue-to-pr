@@ -1,0 +1,172 @@
+"""The workflow file a repository adds to run issue-to-pr as a GitHub Action, and the rules for its values.
+
+    issue-to-pr workflow --label issue-to-pr --model claude-haiku-5-5 --max-usd 0.50 > .github/workflows/issue-to-pr.yml
+
+The install page's form fills the same template in the browser (viewer/static/install.js).
+Both escape the values the same way and accept the same values; a test runs the two on the
+same inputs and compares the files, so they cannot drift apart.
+
+Every value is either chosen from a list (model, effort), checked against a pattern that
+leaves no way out of its place in the YAML (label, cap), or written as a single-quoted YAML
+string (test command). Nothing a person types can add a key, a step or a permission.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from ..llm.prices import price_for
+
+ACTION = "gb369rtl/issue-to-pr"
+DEFAULT_REF = "main"
+DEFAULT_LABEL = "issue-to-pr"
+DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_EFFORT = "high"
+DEFAULT_MAX_USD = "0.50"
+MODELS = {
+    "claude-haiku-5-5": "Claude Haiku 5.5",
+    "claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "claude-opus-5-5": "Claude Opus 5.5",
+}
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# The workflow's GITHUB_TOKEN gets these and nothing else (every scope not named is "none").
+PERMISSIONS = {"contents": "write", "pull-requests": "write", "issues": "write"}
+SECRET = "ANTHROPIC_API_KEY"
+
+# Letters, digits, space and . _ / : - ; starting and ending with a letter, digit or one of ._/-.
+# No quote, no "#", and no ": ", so the label is safe inside the `if:` expression and as a YAML scalar.
+LABEL_PATTERN = r"^[A-Za-z0-9](?:[A-Za-z0-9._/ :-]{0,48}[A-Za-z0-9._/-])?$"
+# Dollars with at most two decimals, from 0.01 to 50.
+MAX_USD_PATTERN = r"^\d{1,2}(?:\.\d{1,2})?$"
+MAX_USD_RANGE = (0.01, 50.0)
+TEST_COMMAND_MAX = 300
+
+TEMPLATE = """\
+# issue-to-pr: add the label "__LABEL_RAW__" to an issue, and a coding agent
+# reproduces it with a failing test, fixes it in a sandbox with no network,
+# runs your tests and opens a draft pull request with the verdict, or
+# comments on the issue saying why it stopped. It runs on this repository's
+# runner with your own Anthropic key. https://gb369rtl.github.io/issue-to-pr/
+name: issue-to-pr
+
+on:
+  issues:
+    types: [labeled]
+
+# Only what a run needs: push its branch, open the pull request, comment.
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# One run per issue at a time.
+concurrency:
+  group: issue-to-pr-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    if: github.event.label.name == '__LABEL_RAW__'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: gb369rtl/issue-to-pr@__REF__
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          label: __LABEL__
+          model: __MODEL__
+          effort: __EFFORT__
+          max-usd: __MAX_USD__
+          # Empty: python -m pytest, when the repository has pytest tests.
+          test-command: __TEST_COMMAND__
+"""
+
+
+@dataclass(frozen=True)
+class WorkflowValues:
+    label: str = DEFAULT_LABEL
+    model: str = DEFAULT_MODEL
+    effort: str = DEFAULT_EFFORT
+    max_usd: str = DEFAULT_MAX_USD
+    test_command: str = ""
+    ref: str = DEFAULT_REF
+
+
+def quote(text: str) -> str:
+    """A YAML single-quoted scalar: the only escape inside one is a doubled quote."""
+    return "'" + text.replace("'", "''") + "'"
+
+
+def label_problem(label: str) -> str | None:
+    if not re.match(LABEL_PATTERN, label) or ": " in label:
+        return ("Use 1 to 50 letters, digits, spaces and . _ / : - , starting with a letter or digit, "
+                "with no quotes, no # and no colon followed by a space.")
+    return None
+
+
+def max_usd_problem(value: str) -> str | None:
+    if not re.match(MAX_USD_PATTERN, value):
+        return "Give dollars with at most two decimals, for example 0.50."
+    amount = float(value)
+    if not MAX_USD_RANGE[0] <= amount <= MAX_USD_RANGE[1]:
+        return f"Give an amount from {MAX_USD_RANGE[0]:.2f} to {MAX_USD_RANGE[1]:.0f} dollars."
+    return None
+
+
+def test_command_problem(command: str) -> str | None:
+    if len(command) > TEST_COMMAND_MAX:
+        return f"Keep it under {TEST_COMMAND_MAX} characters."
+    if any(ord(c) < 32 or ord(c) == 127 for c in command):
+        return "Keep it on one line, with no control characters."
+    return None
+
+
+def problems(values: WorkflowValues) -> dict[str, str]:
+    """Each field that is not acceptable, with a sentence saying what is."""
+    found: dict[str, str] = {}
+    if p := label_problem(values.label):
+        found["label"] = p
+    if values.model not in MODELS:
+        found["model"] = "Choose " + ", ".join(MODELS) + "."
+    if values.effort not in EFFORTS:
+        found["effort"] = "Choose " + ", ".join(EFFORTS) + "."
+    if p := max_usd_problem(values.max_usd):
+        found["max_usd"] = p
+    if p := test_command_problem(values.test_command):
+        found["test_command"] = p
+    if not re.match(r"^[A-Za-z0-9._/-]{1,100}$", values.ref):
+        found["ref"] = "A branch, tag or commit of the action's repository."
+    return found
+
+
+def render(values: WorkflowValues = WorkflowValues()) -> str:
+    """The workflow file for these values. Raises ValueError if any is not acceptable."""
+    found = problems(values)
+    if found:
+        raise ValueError("; ".join(f"{k}: {v}" for k, v in found.items()))
+    replacements = {
+        "__LABEL_RAW__": values.label,
+        "__LABEL__": quote(values.label),
+        "__MODEL__": values.model,
+        "__EFFORT__": values.effort,
+        "__MAX_USD__": quote(f"{float(values.max_usd):.2f}"),
+        "__TEST_COMMAND__": quote(values.test_command),
+        "__REF__": values.ref,
+    }
+    text = TEMPLATE
+    for token, value in replacements.items():
+        text = text.replace(token, value)
+    return text
+
+
+def model_prices() -> list[dict[str, Any]]:
+    """The three models with their prices per million tokens, from the same table the cost cap uses."""
+    rows = []
+    for model, name in MODELS.items():
+        price = price_for("anthropic", model) or {}
+        rows.append({"model": model, "name": name, "input": price.get("input"), "output": price.get("output"),
+                     "cache_read": price.get("cache_read"), "as_of": price.get("as_of", ""),
+                     "long": price.get("long_context_threshold")})
+    return rows

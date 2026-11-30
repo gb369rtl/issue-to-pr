@@ -1,6 +1,6 @@
 # Issue to PR
 
-A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool that touches the repository is reached over MCP; the agent's two signals to the runner, `submit` and `give_up`, are the runner's own. You start a run from the web app, the command line or a GitHub label; a person reviews and merges.
+A coding agent that takes a GitHub issue and returns a draft pull request with its evidence, or a comment saying why it could not. It reproduces the issue with a failing test, fixes the code inside a locked-down container, and only counts the fix when the runner itself has checked it in a fresh container: the new test fails without the change, passes with it, and the rest of the suite is no worse than before. A fix that edits an existing test is held for a person's review, never passed silently. Every tool that touches the repository is reached over MCP; the agent's two signals to the runner, `submit` and `give_up`, are the runner's own. You start a run by labelling an issue in your own repository, where it runs as a GitHub Action with your own Anthropic key ([Use it on your repository](#use-it-on-your-repository)), or from the web app, the command line or the GitHub App; a person reviews and merges.
 
 See it: https://gb369rtl.github.io/issue-to-pr/ (recorded runs, replayed)
 
@@ -35,6 +35,121 @@ Maintainers who let an agent turn issues into pull requests get pull requests th
 - **Repositories other than Python with pytest**, and setup derived from the repository's own CI rather than `--install-cmd`. A pull request linked to the issue only through GitHub's Development sidebar is not seen by the duplicate check.
 
 The full evidence, with every source and a problem-by-problem verdict written before these fixes, is in [docs/user-problems.md](docs/user-problems.md).
+
+## Use it on your repository
+
+issue-to-pr runs as a GitHub Action in your own repository, with your own Anthropic key: no server of ours and nothing to sign up for. Add a label to an issue, and the workflow's runner reproduces the issue with a failing test, fixes it in the Docker sandbox, runs your tests, and opens a draft pull request whose body carries the verdict, or comments on the issue saying why it stopped. The install page, [gb369rtl.github.io/issue-to-pr](https://gb369rtl.github.io/issue-to-pr/), writes the workflow file for you from a short form.
+
+1. **Add the workflow.** Commit this file to your default branch as `.github/workflows/issue-to-pr.yml`. It is [examples/workflows/issue-to-pr.yml](examples/workflows/issue-to-pr.yml); `issue-to-pr workflow --model claude-sonnet-5-5 --max-usd 1` prints it with other values.
+
+```yaml
+# issue-to-pr: add the label "issue-to-pr" to an issue, and a coding agent
+# reproduces it with a failing test, fixes it in a sandbox with no network,
+# runs your tests and opens a draft pull request with the verdict, or
+# comments on the issue saying why it stopped. It runs on this repository's
+# runner with your own Anthropic key. https://gb369rtl.github.io/issue-to-pr/
+name: issue-to-pr
+
+on:
+  issues:
+    types: [labeled]
+
+# Only what a run needs: push its branch, open the pull request, comment.
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# One run per issue at a time.
+concurrency:
+  group: issue-to-pr-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    if: github.event.label.name == 'issue-to-pr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: gb369rtl/issue-to-pr@main
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          label: 'issue-to-pr'
+          model: claude-haiku-5-5
+          effort: high
+          max-usd: '0.50'
+          # Empty: python -m pytest, when the repository has pytest tests.
+          test-command: ''
+```
+
+2. **Add your key.** Settings → Secrets and variables → Actions → New repository secret, named `ANTHROPIC_API_KEY`, or `gh secret set ANTHROPIC_API_KEY`. A key comes from [console.anthropic.com](https://console.anthropic.com/).
+3. **Let Actions open pull requests.** Settings → Actions → General → Workflow permissions → tick "Allow GitHub Actions to create and approve pull requests". In an organisation, it may have to be allowed there first.
+
+Then create the label (Issues → Labels → New label, or `gh label create issue-to-pr`) and add it to an issue.
+
+### What a run does
+
+- Comments on the issue that it has started, with the model, the cap, the test command and a link to the workflow run.
+- Checks the key with `GET /v1/models`, which costs nothing. A key Anthropic rejects gets a comment saying so, and nothing else runs.
+- Reads the issue as it was when it was labelled, and only the comments of the repository's owner, members and collaborators and of the issue's author, as the App does.
+- Clones the default branch and finds what it needs there: the tests (`python -m pytest` when the repository has pytest configuration or `test_*.py` files), how to install them (`requirements*.txt`, then `pip install -e .` with any `test` or `dev` extras and dependency groups), and the Python version (`.python-version`, else the newest that `requires-python` allows, else 3.14). Each can be set in the workflow instead.
+- Runs the agent in the Docker sandbox on the runner, with no network, no token and no key, and computes the verdict in a fresh container.
+- With a verified fix, pushes the branch `issue-to-pr/issue-N`, one per issue and never the default branch, and opens a draft pull request. Its body leads with the runner's verdict, then the reproducing test's failure before the change, the files changed, the tests run, the cost on your key with the model and effort, and the workflow run. The issue gets the link.
+- Without one, comments why it stopped in a sentence (the tests did not pass with its fix; it could not reproduce the issue with a failing test; it reached the cost cap; the dependencies did not install; or Anthropic's own error, said plainly: invalid key, no credit, rate limited, overloaded), with what it tried and what it cost.
+- Removes the label either way, so adding it again starts a new run.
+- Writes a job summary and the step outputs `status`, `pull-request-url`, `cost-usd` and `run-id`, and uploads the run's trajectory (every step as JSON Lines), its patch and its summary as a workflow artifact.
+
+### What it costs
+
+The run is paid on your key. Prices per million tokens, from `src/issue_to_pr/llm/prices.json`, the table the cap uses:
+
+| Model | Input | Output | Cache read |
+|---|---:|---:|---:|
+| Claude Haiku 5.5 (`claude-haiku-5-5`, the default) | $0.10 | $0.50 | $0.01 |
+| Claude Sonnet 5.5 (`claude-sonnet-5-5`) | $2.00 | $10.00 | $0.10 |
+| Claude Opus 5.5 (`claude-opus-5-5`) | $4.00 | $20.00 | $0.20 |
+
+Claude Haiku 5.5's prices are for prompts up to 100,000 tokens; above that they are $0.50 and $2.50.
+
+The cap, `max-usd` (default $0.50), is checked before every model call: the run stops when the spend so far plus the last call's cost would pass it, since a conversation only grows and the next call rarely costs less. A call can still cost more than the one before by more than what is left, so the cap is a ceiling with a margin of about one call. What runs have cost is in [RESULTS.md](RESULTS.md): Claude Opus 5.5 at low effort spent $0.09 to $0.38 a run on five real issues, and $0.10 on the bundled demo.
+
+The runner's minutes are GitHub's: free on public repositories with GitHub-hosted runners, and counted against your plan's minutes on private ones. The sandbox image is built on every run, and the job's time limit is 60 minutes.
+
+### What it will not do
+
+- Push to your default branch, merge, or approve anything.
+- Change `.github/`, CI files, lock files, dependencies or test configuration, or delete, skip or weaken a test: the diff rules refuse it, and an edited test is held for review.
+- Send your key anywhere but Anthropic, or write it anywhere. The program takes the key and the token out of its own environment when it starts, so git, Docker and the sandbox never inherit them, and every line it logs, posts or writes is checked for them as well.
+- Run for someone who cannot add labels (that takes triage access), or on a label added by a bot.
+- Start when an open pull request already references the issue, or when the issue is assigned to someone other than whoever labelled it.
+- Work on repositories that are not Python tested with pytest.
+
+### Inputs
+
+| Input | Default | What it does |
+|---|---|---|
+| `anthropic-api-key` | required | Your key, from the repository secret `ANTHROPIC_API_KEY` |
+| `label` | `issue-to-pr` | The label that starts a run; the workflow's `if:` names the same one |
+| `model` | `claude-haiku-5-5` | Or `claude-sonnet-5-5`, `claude-opus-5-5` |
+| `effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max` |
+| `max-usd` | `0.50` | The cost cap for one run, in dollars on your key |
+| `test-command` | found | How the tests run, with pytest |
+| `install-command` | found | How the sandbox installs the repository |
+| `python-version` | found | The sandbox's Python, as `python:<version>-slim-trixie` |
+| `attempts` | `3` | Fixes the agent may submit to the runner's check |
+| `max-minutes` | `20` | The agent's time limit |
+| `draft` | `true` | Open the pull request as a draft |
+| `upload-trajectory` | `true` | Upload the trajectory, patch and summary as an artifact |
+| `github-token` | the workflow's | Leave it as it is |
+
+### Permissions, and what GitHub does not allow
+
+- The workflow asks for `contents: write` (to push the branch), `pull-requests: write` (to open the pull request) and `issues: write` (to comment and remove the label), and nothing else. Reading the repository's metadata is always allowed.
+- GitHub does not start workflows for a pull request opened with a workflow's own token, so your CI does not run on it by itself: close and reopen the pull request, or push to its branch, to run it. It also means the agent's code never runs in your CI, with your CI's secrets, until a person acts.
+- Draft pull requests need a public repository or a paid plan. On a private repository on GitHub Free it opens an ordinary pull request and says so.
+- If Actions may not open pull requests, the fix is still pushed to its branch, and the issue gets the link to open the pull request yourself and the name of the setting to turn on.
+- The workflow runs on `issues` events with your secrets. It never puts the issue's text in a shell command: the program reads it from the event file. Keep the trigger to a label, which only people with triage access can add.
+- `@main` follows this repository's main branch. For a fixed version, pin a commit: `uses: gb369rtl/issue-to-pr@<commit SHA>`.
 
 ## Quick start
 
@@ -285,6 +400,8 @@ A scripted agent that makes a wrong fix and rewrites two existing expected value
 
 The GitHub tests run on issue, comment and timeline responses recorded from GitHub's REST API (trimmed and anonymised, `tests/fixtures/github`): comments from outside the repository never reach the model, an open pull request or another assignee stops a run before anything is cloned, and the issue is read as it was when the run was asked for. A repository's own check that a fix breaks, and a call to `json.dumpz` in a helper no test reaches, each fail the verdict in both sandboxes.
 
+The GitHub Action is tested end to end through its real entry point, run as a separate process with the variables GitHub gives a step and the inputs `action.yml` passes (the first test runs `action.yml`'s own step script with bash, `uv sync` included), against a bare repository as the remote and a fake GitHub API and a fake Anthropic API over HTTP, with the real sandbox and verdict (`tests/test_action_e2e.py`, Docker): a labelled issue becomes the branch, the commit, the pull request with the verdict and both comments; a fix that fails the tests opens nothing and says why; the cap stops the run before it is passed; an issue it cannot reproduce, and an account with no credit, are told so in a sentence. Each test then looks for the fake `sk-ant-test-...` key and the token in the output, the step outputs and summary, every file the run wrote (the run database and the artifact), every request sent to GitHub, every request body sent to Anthropic, the remote's history and the sandbox images' build history. Without Docker (`tests/test_action.py`): a key Anthropic rejects gets a clear comment and nothing else runs; Anthropic's errors become sentences; a repository where Actions may not open pull requests, a plan without drafts, an issue assigned to someone else, a repository with no tests and bad inputs are each told what to do; the cap stops before a call would pass it; and the workflow file the install page generates parses, asks only for the three permissions, and keeps quotes, colons and hashes in their place.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that every page carries the replay band, that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -319,13 +436,16 @@ src/issue_to_pr/
   rules.py       the diff rules
   verdict.py     the verdict computed in a fresh container
   orchestrate.py one issue end to end
-  github/        App authentication, REST calls, webhook, worker, PR and comment text
+  github/        App authentication, REST calls, webhook, worker, PR and comment text; the GitHub Action's
+                 entry point (action.py) and the workflow file it is used from (workflow.py)
   bench/         task fetching and sampling, runs, grading, statistics, report
   viewer/        the web app: New run form and run queue (service.py), routes (app.py), the change
                  sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts,
                  and the static replay of recorded runs (replay.py)
   llm/           one interface over Anthropic, OpenAI, Gemini and OpenRouter (vendored)
 replay/data/     the recorded runs the replay pages are built from
+action.yml       the GitHub Action: set up uv, run `issue-to-pr action`, upload the trajectory
+examples/workflows/issue-to-pr.yml   the workflow a repository adds to use it
 ```
 
 ## Departures from the design
@@ -358,6 +478,9 @@ The design was reviewed against the state of the field in November 2026 before t
 | Run store: runs and steps | The run is stored from the first second, before the image builds, with its setup as steps in zone A (the issue as the model saw it, the image, the baseline) and the exact verified patch | So a run is visible while its image builds, and the trajectory holds the prompt text the model was given. |
 | A label starts a run | A label starts a run unless an open pull request already references the issue or someone else is assigned; then the issue gets a comment and the run is recorded as not started | Duplicates were the second-largest reason agent pull requests went unmerged (23% of 600 in Ehsani et al., 2026). |
 | Limits end a run | A person can also stop a run from the viewer; it ends as "stopped" at its next step | A run started from a browser needs a way to be called off. |
+| A GitHub App and its webhook server, holding the only credential | Also a GitHub Action in the user's own repository: their runner, their Anthropic key as a repository secret, and the workflow's own token with three permissions; one branch `issue-to-pr/issue-N` per issue | People can use it on their own code with no server of ours and no key but their own. The token is the workflow's, for that run only, and the key goes only to Anthropic. |
+| A cost ceiling set per repository | In the Action, a cap per run (default $0.50) that the run stops before passing: the spend so far plus the last call's cost | The money is the user's, and a cap checked only after spending can pass it by a whole call. |
+| Claude Opus 5.5 by default | The Action defaults to Claude Haiku 5.5 at high effort; Sonnet 5.5 and Opus 5.5 are a choice in the workflow | The person trying it pays, and Haiku 5.5 costs a fortieth of Opus 5.5 per token. |
 | — | Static replay pages of recorded runs on GitHub Pages, built from `replay/data/` by the viewer's own templates | The build server is temporary and the project runs code, so it is not offered live to strangers; a replay shows real runs with nothing to keep running. |
 
 ## Status
@@ -368,7 +491,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | 2 | The loop for one issue, from the command line | done; tested with a scripted model |
 | 3 | The sandbox: image, network off, limits | done; a hostile issue reaches nothing |
 | 4 | Baseline, reproduce-first and the diff rules | done; a run with no failing test opens no pull request |
-| 5 | The GitHub App | done against a fake GitHub; the live check needs a test repository |
+| 5 | The GitHub App, and the GitHub Action | done against a fake GitHub (and, for the Action, a fake Anthropic); the live check needs a test repository |
 | 6 | Scoring | harness done; first measured run of 5 issues with Claude Opus 5.5 in [RESULTS.md](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55); the 50-task run and its control are still to do |
 | 7 | The run viewer | done |
 | 8 | The web app: start, follow and stop runs from the browser; Docker image | done; the main job works from the UI with the stand-in and both sandboxes |

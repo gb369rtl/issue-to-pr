@@ -97,6 +97,10 @@ inputs:
     description: For a CLI engine on your plan (claude_code_oauth_token), the most runs a day (UTC) in this repository, so automation stays ordinary use of your plan. 0 means no cap.
     required: false
     default: "10"
+  max-revisions:
+    description: The most revisions issue-to-pr makes on one of its pull requests, after `/agent revise` from a maintainer or a review requesting changes (each attempt counts). It also retries once, at most, when CI fails on its pull request, if the workflow listens for workflow_run. 0 turns revisions off.
+    required: false
+    default: "2"
   readiness-min-score:
     description: Before anything is spent, the issue is scored for agent-readiness with no model (a reproduction, expected versus actual, the code named, tests, scope, no outside services). Below this score (0 to 100) it is not run, and the issue is told what is missing; a maintainer can run it anyway with a `/agent go` comment or the `<label>:go` label. 0 turns the check off.
     required: false
@@ -179,6 +183,7 @@ runs:
         ITP_READINESS_MIN_SCORE: ${{ inputs.readiness-min-score }}
         ITP_MAX_USD_PER_MONTH: ${{ inputs.max-usd-per-month }}
         ITP_MAX_RUNS_PER_DAY: ${{ inputs.max-runs-per-day }}
+        ITP_MAX_REVISIONS: ${{ inputs.max-revisions }}
         UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/issue-to-pr-env
       run: |
         uv sync --project "$GITHUB_ACTION_PATH" --frozen --no-dev --quiet
@@ -188,7 +193,7 @@ runs:
       if: always() && inputs.upload-trajectory == 'true'
       uses: actions/upload-artifact@v7
       with:
-        name: issue-to-pr-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+        name: issue-to-pr-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}-attempt-${{ github.run_attempt }}
         path: ${{ runner.temp }}/issue-to-pr/artifact
         if-no-files-found: ignore
         retention-days: 30

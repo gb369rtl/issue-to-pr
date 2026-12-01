@@ -440,6 +440,13 @@ pre.workflow.stale { color: var(--ink-2); }
 .workflow-file .file-actions .hint { margin: 0; min-height: 20px; }
 .workflow-file noscript .hint { padding: 0 12px 10px; }
 
+/* Your own AI tool: one ruled block per engine, its workflow file beside the setup. */
+.engines { display: grid; gap: 24px 40px; max-width: 160ch; margin-bottom: 8px; }
+@media (min-width: 1100px) { .engines { grid-template-columns: 1fr 1fr; } }
+.engine { min-width: 0; }
+.engine h3 { margin-top: 0; }
+.engine .hint.vendor-rule { border-left: 2px solid var(--ink); padding-left: 10px; }
+
 /* The three steps, ruled like a revision table: the number in the drawing's mono, the step beside it. */
 ol.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; border: 1px solid var(--ink); max-width: 100ch; }
 ol.steps li {

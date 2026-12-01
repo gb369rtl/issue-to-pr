@@ -45,6 +45,8 @@ import httpx
 
 from .. import __version__
 from ..agent.runner import Budget
+from ..engines import ENGINES, CliEngine, EngineConfig, EngineError
+from ..engines.errors import not_installed
 from ..errors import friendly_error, root_cause
 from ..orchestrate import Outcome, solve_issue
 from ..review import describe
@@ -83,10 +85,21 @@ SKIP_DIRS = {".git", ".venv", "venv", "env", "node_modules", "build", "dist", ".
 
 @dataclass(frozen=True)
 class Secrets:
-    """The two credentials, held in this object only. repr() never shows them."""
+    """The credentials, held in this object only. repr() never shows them.
+
+    `claude_oauth_token` is the user's own token from `claude setup-token`, in their own repository
+    secret; `openai_key` is their OpenAI API key. Each goes only to its own CLI's process, in that
+    process's environment, and is never written, logged or posted.
+    """
 
     anthropic_key: str = field(repr=False)
     github_token: str = field(repr=False)
+    claude_oauth_token: str = field(default="", repr=False)
+    openai_key: str = field(default="", repr=False)
+
+    @property
+    def all(self) -> tuple[str, ...]:
+        return (self.anthropic_key, self.github_token, self.claude_oauth_token, self.openai_key)
 
 
 def take_secrets(environ: MutableMapping[str, str] = os.environ) -> Secrets:
@@ -100,7 +113,14 @@ def take_secrets(environ: MutableMapping[str, str] = os.environ) -> Secrets:
     environ.pop("ANTHROPIC_AUTH_TOKEN", None)
     token = (environ.pop("ITP_GITHUB_TOKEN", "") or "").strip()
     token_fallback = (environ.pop("GITHUB_TOKEN", "") or "").strip()
-    return Secrets(key or key_fallback, token or token_fallback)
+    oauth = (environ.pop("ITP_CLAUDE_CODE_OAUTH_TOKEN", "") or "").strip()
+    oauth_fallback = (environ.pop("CLAUDE_CODE_OAUTH_TOKEN", "") or "").strip()
+    openai = (environ.pop("ITP_OPENAI_API_KEY", "") or "").strip()
+    openai_fallback = (environ.pop("OPENAI_API_KEY", "") or "").strip()
+    codex_fallback = (environ.pop("CODEX_API_KEY", "") or "").strip()
+    environ.pop("GH_TOKEN", None)
+    return Secrets(key or key_fallback, token or token_fallback, oauth or oauth_fallback,
+                   openai or openai_fallback or codex_fallback)
 
 
 @dataclass(frozen=True)
@@ -115,10 +135,18 @@ class Inputs:
     install_command: str = ""
     python_version: str = ""
     draft: bool = True
+    engine: str = "api"
 
     @property
     def model_name(self) -> str:
         return MODELS.get(self.model, self.model)
+
+    @property
+    def cli_model(self) -> str:
+        """The model a CLI engine is given: a Claude model for claude-cli; for codex-cli, anything but a Claude one."""
+        if self.engine == "codex-cli":
+            return "" if self.model in MODELS else self.model
+        return self.model
 
 
 def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
@@ -131,8 +159,14 @@ def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
     label = get("ITP_LABEL", DEFAULT_LABEL)
     if label_problem(label):
         problems.append(f"the `label` input {label!r} is not a label name it can match safely")
+    engine = get("ITP_ENGINE", "api").lower()
+    if engine not in ENGINES:
+        problems.append(f"the `engine` input is `{engine}`; it must be one of " + ", ".join(f"`{e}`" for e in ENGINES))
     model = get("ITP_MODEL", DEFAULT_MODEL).removeprefix("anthropic:")
-    if model not in MODELS:
+    if engine == "codex-cli":
+        if model not in MODELS and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", model):
+            problems.append(f"the `model` input `{model}` is not a model name codex can be given")
+    elif model not in MODELS:
         problems.append(f"the `model` input is `{model}`; it must be one of " + ", ".join(f"`{m}`" for m in MODELS)
                         + " (the cost cap needs a known price)")
     effort = get("ITP_EFFORT", DEFAULT_EFFORT).lower()
@@ -163,7 +197,7 @@ def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
         problems.append(f"the `python-version` input is `{python_version}`; give a version such as 3.13")
     draft = get("ITP_DRAFT", "true").lower() not in ("false", "no", "0")
     return Inputs(label, model, effort, max_usd, attempts, max_minutes, test_command, install_command,
-                  python_version, draft), problems
+                  python_version, draft, engine if engine in ENGINES else "api"), problems
 
 
 @dataclass(frozen=True)
@@ -452,6 +486,7 @@ class ActionRun:
         docker_probe: Callable[[], tuple[bool, str]] = docker_status,
         solve: Callable[..., Any] = solve_issue,
         stream: TextIO | None = None,
+        make_engine: Callable[[EngineConfig], CliEngine] = CliEngine,
     ) -> None:
         self.ctx, self.inputs, self.secrets = ctx, inputs, secrets
         self.problems = list(problems or [])
@@ -460,7 +495,9 @@ class ActionRun:
         self.make_llm = make_llm or self._anthropic_llm
         self.docker_probe = docker_probe
         self.solve = solve
-        self.redact = Redactor(secrets.anthropic_key, secrets.github_token)
+        self.make_engine = make_engine
+        self.engine: CliEngine | None = None
+        self.redact = Redactor(*secrets.all)
         self.log = Log(self.redact, stream)
         self.gh: GitHub | None = None
         self.store: RunStore | None = None
@@ -489,6 +526,9 @@ class ActionRun:
         return f"Workflow run: {self.ctx.run_url}" if self.ctx.run_url else ""
 
     def describe(self, exc: BaseException) -> str:
+        cause = root_cause(exc)
+        if isinstance(cause, EngineError):
+            return cause.sentence.rstrip(".")
         return anthropic_sentence(exc, self.inputs.model) or friendly_error(exc).rstrip(".")
 
     def not_started(self, why: str, exit_code: int = 1) -> Result:
@@ -557,8 +597,10 @@ class ActionRun:
         stored = run.get("cost_usd") if run else None
         cost = stored if stored is not None else self.spent
         lines = [f"issue-to-pr stopped without a pull request: {sentence}.", ""]
-        if run is not None:
+        if run is not None and self.engine is None:
             lines += [f"Cost on your Anthropic key: {_money(cost)} (model `{self.inputs.model}`).", ""]
+        elif run is not None and not self._plan:
+            lines += [f"Cost: {_money(cost)} (engine `{self.inputs.engine}`, model `{self._model}`).", ""]
         if self.ctx.run_url:
             lines += [self._workflow_line(), ""]
         lines.append(f"No pull request was opened. The `{self.label}` label has been removed.")
@@ -576,10 +618,15 @@ class ActionRun:
         self.log.line(f"Issue #{number} in {ctx.repository}: {title}")
         if self.problems:
             return self.not_started("; ".join(self.problems))
-        if not self.secrets.anthropic_key:
-            return self.not_started(
-                f"there is no Anthropic key. Add your key as the repository secret `{SECRET}` (Settings → Secrets "
-                f"and variables → Actions) and pass it to the action as `anthropic-api-key: ${{{{ secrets.{SECRET} }}}}`")
+        if inputs.engine == "api":
+            if not self.secrets.anthropic_key:
+                return self.not_started(
+                    f"there is no Anthropic key. Add your key as the repository secret `{SECRET}` (Settings → Secrets "
+                    f"and variables → Actions) and pass it to the action as `anthropic-api-key: ${{{{ secrets.{SECRET} }}}}`")
+        else:
+            why = self._prepare_engine()
+            if why:
+                return self.not_started(why)
         docker_ok, docker_detail = self.docker_probe()
         if not docker_ok:
             return self.not_started(f"the runner has no Docker ({docker_detail}); run it on `ubuntu-latest`")
@@ -593,11 +640,14 @@ class ActionRun:
             self.log.line("not started: " + "; and ".join(b.sentence for b in found))
             return Result("skipped", 0, reason="; ".join(b.sentence for b in found), summary=body)
 
-        client = self.make_anthropic(self.secrets.anthropic_key, ctx.anthropic_url)
-        self.log.line(f"Checking the key with Anthropic ({ctx.anthropic_url}/v1/models, free)")
-        problem = check_key(client, inputs.model)
-        if problem:
-            return self.not_started(problem)
+        client = None
+        if self.engine is None or (self.engine.billing is not None and self.engine.config.name == "claude-cli"
+                                   and self.engine.billing.route == "api"):
+            client = self.make_anthropic(self.secrets.anthropic_key, ctx.anthropic_url)
+            self.log.line(f"Checking the key with Anthropic ({ctx.anthropic_url}/v1/models, free)")
+            problem = check_key(client, inputs.model)
+            if problem:
+                return self.not_started(problem)
 
         info = self.gh.repository()
         default_branch = info.get("default_branch") or "main"
@@ -623,15 +673,20 @@ class ActionRun:
             self.log.line(f"Tests: {test_cmd} ({test_how}); install: {install_cmd} ({install_how}); "
                           f"Python {python} ({python_how})")
             self.run_id = self.store.start_run(repository=ctx.repository, issue_number=number, issue_title=issue.title,
-                                               base_commit="", provider="anthropic", model=inputs.model)
+                                               base_commit="", provider=self._provider, model=self._model)
             self.comment(self._start_text(test_cmd, test_how, python))
             budget = Budget(max_usd=inputs.max_usd, max_seconds=inputs.max_minutes * 60,
                             max_attempts=inputs.attempts, stop_before_cap=True)
-            self.log.line(f"Model {inputs.model}, effort {inputs.effort}; cap ${inputs.max_usd:.2f}; "
-                          f"{inputs.attempts} attempts; {inputs.max_minutes:g} minutes")
+            if self.engine is None:
+                self.log.line(f"Model {inputs.model}, effort {inputs.effort}; cap ${inputs.max_usd:.2f}; "
+                              f"{inputs.attempts} attempts; {inputs.max_minutes:g} minutes")
+            else:
+                self.log.line(f"Engine {inputs.engine}, model {self._model}; {inputs.attempts} attempts; "
+                              f"{inputs.max_minutes:g} minutes")
+            llm = self.make_llm(client, inputs.model) if self.engine is None else None
             try:
                 outcome: Outcome = asyncio.run(self.solve(
-                    repo=clone, issue=issue, llm=self.make_llm(client, inputs.model), store=self.store,
+                    repo=clone, issue=issue, llm=llm, engine=self.engine, store=self.store,
                     repository=ctx.repository, budget=budget, test_cmd=test_cmd, install_cmd=install_cmd,
                     base_image=f"python:{python}-slim-trixie", effort=inputs.effort, on_event=self.on_event,
                     run_id=self.run_id, describe_error=self.describe,
@@ -646,15 +701,69 @@ class ActionRun:
                 return self._publish(clone, outcome, issue.title, default_branch, git_env, facts)
             return self._report_failure(outcome, facts)
 
+    # -- the engine
+
+    def _prepare_engine(self) -> str | None:
+        """Set up a CLI engine from the inputs; a sentence saying why it cannot run, or None."""
+        i, s = self.inputs, self.secrets
+        if i.engine == "claude-cli":
+            if s.claude_oauth_token:
+                config = EngineConfig("claude-cli", model=i.cli_model, billing="plan", oauth_token=s.claude_oauth_token,
+                                      ci=True)
+            elif s.anthropic_key:
+                config = EngineConfig("claude-cli", model=i.cli_model, billing="api", api_key=s.anthropic_key, ci=True)
+            else:
+                return ("the `claude-cli` engine has no credential. Pass your own token from `claude setup-token` as "
+                        "`claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}`, or an API key as "
+                        f"`anthropic-api-key: ${{{{ secrets.{SECRET} }}}}`")
+        else:
+            config = EngineConfig("codex-cli", model=i.cli_model, billing="auto", api_key=s.openai_key, ci=True)
+        self.engine = self.make_engine(config)
+        billing = self.engine.prepare()
+        if billing.problem:
+            return billing.problem
+        if not self.engine.binary():
+            return not_installed(i.engine).sentence
+        self.log.line(f"Engine {i.engine}: {billing.sentence}")
+        return None
+
+    @property
+    def _provider(self) -> str:
+        return "anthropic" if self.engine is None else self.engine.provider
+
+    @property
+    def _model(self) -> str:
+        return self.inputs.model if self.engine is None else self.engine.model
+
+    @property
+    def _spec(self) -> str:
+        return f"anthropic:{self.inputs.model}" if self.engine is None else self.engine.spec
+
+    @property
+    def _plan(self) -> bool:
+        return bool(self.engine and self.engine.billing and self.engine.billing.plan)
+
     # -- what the issue is told
 
     def _start_text(self, test_cmd: str, test_how: str, python: str) -> str:
         i = self.inputs
+        if self.engine is None:
+            how = [f"- Model: {i.model_name} (`{i.model}`), effort `{i.effort}`",
+                   f"- Cost cap: ${i.max_usd:.2f} on your Anthropic key; the run stops before a model call would pass it"]
+        else:
+            billing = self.engine.billing
+            how = [f"- Engine: `{i.engine}`, the official CLI, run headless with only issue-to-pr's tools; model "
+                   f"`{self._model}`",
+                   f"- Billing: {billing.sentence if billing else 'not known'}"]
+            if billing is not None and billing.route == "api" and i.engine == "claude-cli":
+                how.append(f"- Cost cap: ${i.max_usd:.2f} on your Anthropic key")
+            elif self._plan:
+                how.append(f"- Limits: {i.attempts} attempts and {i.max_minutes:g} minutes; no dollar cap, since a plan "
+                           "is not billed per token")
         lines = [
             "issue-to-pr started on this issue.",
             "",
-            f"- Model: {i.model_name} (`{i.model}`), effort `{i.effort}`",
-            f"- Cost cap: ${i.max_usd:.2f} on your Anthropic key; the run stops before a model call would pass it",
+            *how,
             f"- Tests: `{test_cmd}` ({test_how}), with Python {python}",
             "- Sandbox: a Docker container on this workflow's runner, with no network and no token",
         ]
@@ -668,9 +777,17 @@ class ActionRun:
         u, i = outcome.result.usage, self.inputs
         prompt = u.input_tokens + u.cache_read_tokens + u.cache_write_tokens
         cached = f", {u.cache_read_tokens:,} of them read from the cache" if u.cache_read_tokens else ""
-        return (f"**Cost on your Anthropic key:** {_money(u.cost_usd)} for {_plural(prompt, 'input token')}{cached} "
-                f"and {_plural(u.output_tokens, 'output token')} · {i.model_name} (`{i.model}`), effort `{i.effort}` · "
-                f"cap ${i.max_usd:.2f}")
+        tokens = f"{_plural(prompt, 'input token')}{cached} and {_plural(u.output_tokens, 'output token')}"
+        if self.engine is None:
+            return (f"**Cost on your Anthropic key:** {_money(u.cost_usd)} for {tokens} · {i.model_name} (`{i.model}`), "
+                    f"effort `{i.effort}` · cap ${i.max_usd:.2f}")
+        engine = f"engine `{i.engine}`, model `{self._model}`"
+        if self._plan:
+            return (f"**Billed to your plan:** usage limits, not per token, for {tokens} · {engine}")
+        vendor = "Anthropic" if i.engine == "claude-cli" else "OpenAI"
+        estimate = " (the CLI's own estimate)" if i.engine == "claude-cli" and u.cost_usd is not None else ""
+        cap = f" · cap ${i.max_usd:.2f}" if i.engine == "claude-cli" else ""
+        return f"**Cost on your {vendor} key:** {_money(u.cost_usd)}{estimate} for {tokens} · {engine}{cap}"
 
     def _tests_line(self, outcome: Outcome, facts: dict[str, str]) -> str:
         check = outcome.checks[-1] if outcome.checks else {}
@@ -698,7 +815,7 @@ class ActionRun:
         extra = [self._tests_line(outcome, facts), "", self._cost_line(outcome)]
         if self.ctx.run_url:
             extra += ["", f"**Workflow run:** {self.ctx.run_url}"]
-        body = pr_body(number=number, issue_title=title, outcome=outcome, model=f"anthropic:{i.model}",
+        body = pr_body(number=number, issue_title=title, outcome=outcome, model=self._spec,
                        max_attempts=i.attempts,
                        note=("Opened by issue-to-pr, a GitHub Action in this repository's own workflow, as a "
                              + ("draft. " if i.draft else "pull request. ") + "A person reviews and merges."),
@@ -779,6 +896,9 @@ class ActionRun:
                   "the model stopped without submitting a fix")
         if r.status == "refused":
             return "the model declined the request"
+        if r.status == "blocked":
+            return ("the engine tried to act outside issue-to-pr's sandboxed tools, so the run was stopped and nothing "
+                    "it did is used")
         return f"it ended as `{r.status}`"
 
     def _report_failure(self, outcome: Outcome, facts: dict[str, str]) -> Result:
@@ -786,7 +906,7 @@ class ActionRun:
         extra = [self._tests_line(outcome, facts).replace("**", ""), self._cost_line(outcome).replace("**", "")]
         if self.ctx.run_url:
             extra.append(self._workflow_line())
-        text = failure_comment(outcome=outcome, model=f"anthropic:{self.inputs.model}", label=self.label,
+        text = failure_comment(outcome=outcome, model=self._spec, label=self.label,
                                headline=f"issue-to-pr stopped without a pull request: {why}.",
                                extra=[line for x in extra for line in (x, "")][:-1])
         self.comment(text)

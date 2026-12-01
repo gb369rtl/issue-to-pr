@@ -130,7 +130,11 @@ The runner's minutes are GitHub's: free on public repositories with GitHub-hoste
 
 | Input | Default | What it does |
 |---|---|---|
-| `anthropic-api-key` | required | Your key, from the repository secret `ANTHROPIC_API_KEY` |
+| `anthropic-api-key` | for `engine: api` | Your key, from the repository secret `ANTHROPIC_API_KEY` |
+| `engine` | `api` | `api`, `claude-cli` or `codex-cli` ([your own AI tool](#use-it-with-your-own-ai-tool)) |
+| `claude_code_oauth_token` | empty | `claude-cli`: your own token from `claude setup-token`, from your secret `CLAUDE_CODE_OAUTH_TOKEN` |
+| `openai-api-key` | empty | `codex-cli`: your OpenAI key, from your secret `OPENAI_API_KEY` |
+| `cli-version` | `latest` | `claude-cli`, `codex-cli`: the npm version of the official CLI to install if the runner has none |
 | `label` | `issue-to-pr` | The label that starts a run; the workflow's `if:` names the same one |
 | `model` | `claude-haiku-5-5` | Or `claude-sonnet-5-5`, `claude-opus-5-5` |
 | `effort` | `high` | `low`, `medium`, `high`, `xhigh` or `max` |
@@ -152,6 +156,78 @@ The runner's minutes are GitHub's: free on public repositories with GitHub-hoste
 - If Actions may not open pull requests, the fix is still pushed to its branch, and the issue gets the link to open the pull request yourself and the name of the setting to turn on.
 - The workflow runs on `issues` events with your secrets. It never puts the issue's text in a shell command: the program reads it from the event file. Keep the trigger to a label, which only people with triage access can add.
 - `@main` follows this repository's main branch. For a fixed version, pin a commit: `uses: gb369rtl/issue-to-pr@<commit SHA>`.
+
+## Use it with your own AI tool
+
+The same run, driven by a coding CLI you already pay for instead of an API key: the official, unmodified `claude` (Claude Code) or `codex` (Codex CLI), run headless on your own runner or laptop. People ask for exactly this: "I don't want to spend 200 $ **plus** API costs" ([claude-code-action#4](https://github.com/anthropics/claude-code-action/issues/4), 29 comments), "Users who already pay for Codex through ChatGPT plans may not want separate API billing" ([codex-action#92](https://github.com/openai/codex-action/issues/92)), while GitHub's own multi-engine framework says "A Claude subscription OAuth login is not supported" ([gh-aw](https://github.github.com/gh-aw/engines/claude/)). Each vendor's own action takes only its own plan, and none of them checks the result independently.
+
+| `engine` | What drives the agent | Credential | Where |
+|---|---|---|---|
+| `api` (the default) | this program, calling Anthropic's API (or OpenAI, Gemini, OpenRouter from the command line) | your API key | Action, command line, web app |
+| `claude-cli` | the official `claude -p`, unmodified | your own token from `claude setup-token`, or your API key, or the sign-in on your machine | Action, command line |
+| `codex-cli` | the official `codex exec`, unmodified | your OpenAI API key; a ChatGPT sign-in on your machine only | Action (API key), command line |
+
+Whichever engine drives, issue-to-pr keeps everything else: the CLI's built-in tools are switched off and it acts only through issue-to-pr's tools (`read_issue`, the `repo`, `shell` and `tests` MCP servers inside the sandbox with no network, `submit`, `give_up`); the verdict is the same outside check in a fresh container; every tool call is recorded in the trajectory; and the run says which way it bills before it starts.
+
+**In the GitHub Action.** Change the step's `with:` block (`issue-to-pr workflow --engine claude-cli` prints the whole file):
+
+```yaml
+      - uses: gb369rtl/issue-to-pr@main
+        with:
+          engine: claude-cli
+          # Your OWN token: run `claude setup-token` on your machine and store it
+          # as the repository secret CLAUDE_CODE_OAUTH_TOKEN. Runs use your Claude plan.
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          label: 'issue-to-pr'
+          model: claude-haiku-5-5
+```
+
+```yaml
+      - uses: gb369rtl/issue-to-pr@main
+        with:
+          engine: codex-cli
+          # In CI Codex needs an API key: OpenAI says not to use a ChatGPT sign-in
+          # for CI on public or open-source repositories.
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          label: 'issue-to-pr'
+```
+
+- `claude_code_oauth_token` is **your own** token: run `claude setup-token` on your own machine (it needs a Pro, Max, Ultra, Team or Enterprise plan; the token lasts a year), and store it in your own repository as the secret `CLAUDE_CODE_OAUTH_TOKEN` (`gh secret set CLAUDE_CODE_OAUTH_TOKEN`). The input has the same name as in Anthropic's own action. issue-to-pr takes it out of its environment at once, gives it only to the `claude` process, redacts it from every line it writes (GitHub also masks it as a secret), and never writes, logs, posts or sends it anywhere else. Anthropic's own advice applies: "For a secret shared across repositories, authenticate with an API key … since an OAuth token is tied to the subscription of the person who ran `claude setup-token`" ([Claude Code: GitHub Actions](https://code.claude.com/docs/en/github-actions)); `anthropic-api-key` works with `claude-cli` too.
+- `openai-api-key` is your OpenAI API key; it reaches `codex exec` as `CODEX_API_KEY` for that one process. Without it, a `codex-cli` run in the Action does not start and says why.
+- The runner installs the official CLI from npm (`@anthropic-ai/claude-code` or `@openai/codex`, version `cli-version`, default `latest`) unless one is already on the runner. Claude Code needs about 4 GB of memory ([Anthropic](https://code.claude.com/docs/en/self-hosted-environments-deploy)); GitHub's `ubuntu-latest` runners have 16 GB.
+
+**On your own machine,** with your own sign-in:
+
+```
+uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine claude-cli
+uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine codex-cli --billing plan
+```
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--engine` | `api` | `api`, `claude-cli` or `codex-cli` |
+| `--billing` | `auto` | `auto` bills what the CLI itself would: an API key in the environment wins, as it does for `claude -p`, and the run says so first. `plan` takes any API key out of the CLI's environment, so it uses its sign-in. `api` requires a key |
+| `--cli-path` | on `PATH` | the `claude` or `codex` binary |
+| `--cli-model` | the CLI's own | the model given to the CLI |
+
+**Which way it bills, said before it starts.** "In non-interactive mode (`-p`), the key is always used when present" ([Claude Code: Authentication](https://code.claude.com/docs/en/authentication)), and a Max subscriber with an `ANTHROPIC_API_KEY` in their shell was billed $1,800+ in two days ([anthropics/claude-code#37686](https://github.com/anthropics/claude-code/issues/37686)). So before a CLI engine starts, the terminal, the issue comment and the trajectory say, for example, "This run bills your Anthropic API account, per token, not your Claude plan. ANTHROPIC_API_KEY is set, and `claude -p` always uses the key when one is present …", or "This run uses your Claude plan through the token you made with `claude setup-token` …". When no key or token is given, it asks the CLI itself (`claude auth status`, `codex login status`) which sign-in it has.
+
+**How the CLI is locked down** (from the vendors' own documentation, verified 2026-12-01):
+
+- Claude Code: `claude -p --output-format stream-json --verbose --tools "" --allowedTools <issue-to-pr's tools> --disallowedTools Bash,Read,Edit,... --permission-mode dontAsk --permission-prompts none --strict-mcp-config --mcp-config <issue-to-pr's gateway only> --max-turns N --no-session-persistence`, plus `--setting-sources user --settings '{"disableAllHooks": true}'` on a plan, or `--bare` on an API key (bare mode "never reads OAuth credentials", so it cannot be used with a plan), and `--max-budget-usd` on an API key. Automatic backgrounding of long MCP calls is off, since "a `claude -p` run doesn't wait for MCP work in the background" ([headless](https://code.claude.com/docs/en/headless), [CLI reference](https://code.claude.com/docs/en/cli-reference)).
+- Codex: `codex exec --json --ephemeral --sandbox read-only --ignore-user-config --ignore-rules -c approval_policy="never" -c features.shell_tool=false -c web_search="disabled" -c features.view_image=false -c features.multi_agent=false`, with issue-to-pr's gateway as the only MCP server; on an API key, `CODEX_HOME` is an empty folder, so nothing from `~/.codex` is read ([non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode), [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)).
+- Both run in an empty folder of their own, not in the repository, so the repository's `.claude/settings.json` hooks, `.mcp.json`, `CLAUDE.md` and `AGENTS.md` are never picked up ("Without `--bare`, a `-p` session runs the hooks in a project's `.claude/settings.json` and connects the servers in its `.mcp.json`, even in a folder you've never trusted"). The CLI's environment holds no other credential (no GitHub token, no other provider's key).
+- The issue reaches the CLI as the result of its `read_issue` call, marked as a user's text, never in a system prompt.
+- The runner watches the CLI's JSON stream. A built-in tool switched on at start (`system/init` lists `Bash`, `Read`, ...), any `tool_use` that is not one of issue-to-pr's tools, or a Codex `command_execution`, `file_change` or `web_search` item stops the run at once; it ends as **blocked**, its work is not used, and the issue is told. `tests/test_engines.py` proves this with fake CLIs that print the documented event formats.
+- Limits: tool calls per attempt and attempts (counted by the runner), wall time (SIGINT, then kill), and on an API key the dollar cap from the stream's usage and the price table, checked before the CLI's own `--max-budget-usd`, which "can pass the cap". A plan has no dollar cap: it is not billed per token.
+
+**Failures, in plain words.** A rate limit is told apart from a bad login, using the HTTP status and error category in Claude Code's `system/api_retry` events before any text ([#1614](https://github.com/anthropics/claude-code-action/issues/1614): "a 429, not a 401"): "Anthropic is rate-limiting this account (429) … This is a rate limit, not a bad login"; "the token from `claude setup-token` … was refused … This is a login problem (401), not a rate limit"; "your Claude plan usage limit is reached; it resets at …"; "no credit left".
+
+**The vendors' rules, and how this follows them.**
+
+- Anthropic: "OAuth authentication is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra, Team, and Enterprise subscription plans"; "developers may not collect, store, or intermediate Claude.ai credentials or session tokens"; the rules do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription" ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)). issue-to-pr runs the unmodified binary for its own user, on that user's runner or machine, with that user's own credential; it never reads `~/.claude`, never stores or forwards a token, and no hosted service of ours ever runs on anyone's plan. Advertised plan limits "assume ordinary, individual usage", and automated review loops have led to bans ([#641](https://github.com/anthropics/claude-code-action/issues/641)); keep plan runs to your own issues.
+- OpenAI: "The right way to authenticate automation is with an API key"; for a ChatGPT sign-in in CI, "Do not use this workflow for public or open-source repositories", and "Treat `~/.codex/auth.json` like a password" ([Maintain Codex account auth in CI/CD](https://learn.chatgpt.com/docs/auth/ci-cd-auth)). So `codex-cli` in the Action needs `openai-api-key`; a ChatGPT sign-in is used only by `issue-to-pr run` (and `watch`) on your own machine, and issue-to-pr never reads `auth.json`.
+- Google: Gemini CLI's terms call using its sign-in "through third-party software" a violation, and accounts were suspended for it in 2026 ([Gemini CLI terms](https://geminicli.com/docs/resources/tos-privacy/)), so there is no Gemini or Antigravity engine; the Gemini API key works with the `api` engine from the command line.
 
 ## Quick start
 
@@ -404,6 +480,8 @@ The GitHub tests run on issue, comment and timeline responses recorded from GitH
 
 The GitHub Action is tested end to end through its real entry point, run as a separate process with the variables GitHub gives a step and the inputs `action.yml` passes (the first test runs `action.yml`'s own step script with bash, `uv sync` included), against a bare repository as the remote and a fake GitHub API and a fake Anthropic API over HTTP, with the real sandbox and verdict (`tests/test_action_e2e.py`, Docker): a labelled issue becomes the branch, the commit, the pull request with the verdict and both comments; a fix that fails the tests opens nothing and says why; the cap stops the run before it is passed; an issue it cannot reproduce, and an account with no credit, are told so in a sentence. Each test then looks for the fake `sk-ant-test-...` key and the token in the output, the step outputs and summary, every file the run wrote (the run database and the artifact), every request sent to GitHub, every request body sent to Anthropic, the remote's history and the sandbox images' build history. Without Docker (`tests/test_action.py`): a key Anthropic rejects gets a clear comment and nothing else runs; Anthropic's errors become sentences; a repository where Actions may not open pull requests, a plan without drafts, an issue assigned to someone else, a repository with no tests and bad inputs are each told what to do; the cap stops before a call would pass it; and the workflow file the install page generates parses, asks only for the three permissions, and keeps quotes, colons and hashes in their place.
 
+The CLI engines are tested with fake `claude` and `codex` binaries (`tests/fake_cli.py`) that print the event formats the vendors document and are real MCP clients, so their tool calls go through the gateway, the hub and the sandbox's servers as the real CLIs' would; the real CLIs never run in tests, and a guard puts stand-ins that refuse to run first on `PATH` (`tests/conftest.py`). `tests/test_engines.py` shows the locked-down command (built-in tools off, only issue-to-pr's tools allowed, no repository settings or hooks), the same verdict and patch from the API engine and both CLIs on the demo issue, a built-in tool use stopping the run as blocked, a hang stopped by the time limit, the billing sentence for each case (an API key beside a plan, the user's own setup token, Codex in CI without a key), rate limits told apart from bad logins, and no credential in any file the run wrote. `tests/test_action_engines.py` runs the Action with each engine on the local sandbox, a fake GitHub and a local remote, and runs the CLI install step with a fake `npm`.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -444,6 +522,9 @@ src/issue_to_pr/
   viewer/        the web app: New run form and run queue (service.py), routes (app.py), the change
                  sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts,
                  and the static replay of recorded runs (replay.py)
+  engines/       the CLI engines: the user's own claude or codex, headless, with only issue-to-pr's tools
+                 (runner.py: the hub and the stream watch; gateway.py: the MCP server the CLI starts;
+                 claude.py, codex.py: the locked-down commands; billing.py: which way a run bills)
   llm/           one interface over Anthropic, OpenAI, Gemini and OpenRouter (vendored)
 replay/data/     the recorded runs the replay pages are built from
 action.yml       the GitHub Action: set up uv, run `issue-to-pr action`, upload the trajectory
@@ -483,6 +564,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | A GitHub App and its webhook server, holding the only credential | Also a GitHub Action in the user's own repository: their runner, their Anthropic key as a repository secret, and the workflow's own token with three permissions; one branch `issue-to-pr/issue-N` per issue | People can use it on their own code with no server of ours and no key but their own. The token is the workflow's, for that run only, and the key goes only to Anthropic. |
 | A cost ceiling set per repository | In the Action, a cap per run (default $0.50) that the run stops before passing: the spend so far plus the last call's cost | The money is the user's, and a cap checked only after spending can pass it by a whole call. |
 | Claude Opus 5.5 by default | The Action defaults to Claude Haiku 5.5 at high effort; Sonnet 5.5 and Opus 5.5 are a choice in the workflow | The person trying it pays, and Haiku 5.5 costs a fortieth of Opus 5.5 per token. |
+| One model, called from the runner | Also the user's own coding CLI as the engine (`claude-cli`, `codex-cli`), run unmodified and headless with its built-in tools off and only issue-to-pr's tools, through a gateway MCP server that relays to the runner | People already pay for these tools and ask to use them ([claude-code-action#4](https://github.com/anthropics/claude-code-action/issues/4)). The sandbox, the verdict and the record stay with the runner, so the engine cannot weaken them. |
 | — | A GitHub Pages site: its front door is the live install page for the GitHub Action, and behind it static replay pages of recorded runs, built from `replay/data/` by the viewer's own templates | No server of ours runs the agent for strangers: the build server is temporary and the project runs code. The live form is the Action, on the visitor's own runner and key; the replays show real runs with nothing to keep running. |
 
 ## Status

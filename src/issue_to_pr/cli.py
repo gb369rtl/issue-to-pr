@@ -51,12 +51,48 @@ def _print_event(kind: str, data: dict) -> None:
         print(f"  sandbox: {data['summary']}")
 
 
+def make_engine(args: argparse.Namespace):
+    """The CLI engine the flags ask for, with its billing decided, or None for the API engine."""
+    from .engines import CliEngine, EngineConfig
+
+    if args.engine == "api":
+        return None
+    return CliEngine(EngineConfig(args.engine, binary=args.cli_path, model=args.cli_model or "", billing=args.billing))
+
+
 def cmd_run(args: argparse.Namespace) -> int:
+    from .engines import EngineError
+    from .sandbox.local import LocalSandbox
+
     repo = args.repo.resolve()
     issue = Issue.from_markdown(args.issue_file, number=args.issue_number)
-    llm = make_llm(args.model)
     store = RunStore(args.db)
     budget = Budget(max_usd=args.max_usd, max_seconds=args.max_minutes * 60, max_attempts=args.attempts)
+    engine = make_engine(args)
+    if engine is not None:
+        billing = engine.prepare()
+        print(f"Issue #{issue.number}: {issue.title}\nEngine: {engine.spec}\nSandbox: {args.sandbox}")
+        if billing.problem:
+            print(f"Not started: {billing.problem}.", file=sys.stderr)
+            return 2
+        print(f"Billing: {billing.sentence}\n")
+        sandbox = None
+        if args.sandbox == "local":  # scratch copies, verdict replayed in a fresh copy; isolates nothing
+            extra = {"test_cmd": args.test_cmd} if args.test_cmd else {}
+            sandbox = LocalSandbox(repo=repo, name=repo.name, **extra)
+        try:
+            outcome = asyncio.run(solve_issue(
+                repo=repo, issue=issue, llm=None, engine=engine, store=store, repository=repo.name, budget=budget,
+                test_cmd=args.test_cmd or "python -m pytest", install_cmd=args.install_cmd, on_event=_print_event,
+                sandbox=sandbox))
+        except EngineError as exc:
+            print(f"\nStopped: {exc.sentence}.", file=sys.stderr)
+            return 1
+        finally:
+            if sandbox is not None:
+                sandbox.remove()
+        return _report(outcome.result, args.db, outcome.setup_error)
+    llm = make_llm(args.model)
     print(f"Issue #{issue.number}: {issue.title}\nModel: {llm.spec}\nSandbox: {args.sandbox}\n")
     if args.sandbox == "docker":
         outcome = asyncio.run(
@@ -73,9 +109,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 on_event=_print_event,
             )
         )
-        result = outcome.result
-        if outcome.setup_error:
-            print("Setup failed before the agent started:\n" + outcome.setup_error[-1500:])
+        return _report(outcome.result, args.db, outcome.setup_error)
     else:
         launcher = LocalLauncher(root=repo, test_cmd=args.test_cmd) if args.test_cmd else LocalLauncher(root=repo)
         result = asyncio.run(
@@ -91,13 +125,22 @@ def cmd_run(args: argparse.Namespace) -> int:
                 on_event=_print_event,
             )
         )
-    cost = f"${result.usage.cost_usd:.4f}" if result.usage.cost_usd is not None else "unknown"
+    return _report(result, args.db)
+
+
+def _report(result, db: Path, setup_error: str = "") -> int:
+    if setup_error:
+        print("Setup failed before the agent started:\n" + setup_error[-1500:])
+    if result.usage.cost_usd is not None:
+        cost = f"${result.usage.cost_usd:.4f}"
+    else:
+        cost = "billed to your plan" if result.usage.cost_source == "plan" else "unknown"
     print(f"\nStatus: {result.status}  attempts: {result.attempts}  tool calls: {result.tool_calls}  cost: {cost}  time: {result.duration_s}s")
     if result.reason:
         print(f"Reason: {result.reason}")
     if result.diff:
         print("\n" + result.diff)
-    print(f"Run id: {result.run_id} (stored in {args.db})")
+    print(f"Run id: {result.run_id} (stored in {db})")
     return 0 if result.status == "resolved" else 1
 
 
@@ -236,13 +279,27 @@ def cmd_workflow(args: argparse.Namespace) -> int:
     from .github.workflow import WorkflowValues, render
 
     values = WorkflowValues(label=args.label, model=args.model.removeprefix("anthropic:"), effort=args.effort,
-                            max_usd=args.max_usd, test_command=args.test_command, ref=args.ref)
+                            max_usd=args.max_usd, test_command=args.test_command, ref=args.ref, engine=args.engine)
     try:
         sys.stdout.write(render(values))
     except ValueError as exc:
         print(f"issue-to-pr workflow: {exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def add_engine_flags(parser: argparse.ArgumentParser) -> None:
+    from .engines import BILLINGS, ENGINES
+
+    parser.add_argument("--engine", choices=ENGINES, default="api",
+                        help="api: call the model's API with a key (default). claude-cli / codex-cli: run your own "
+                             "installed CLI, headless, with only issue-to-pr's sandboxed tools")
+    parser.add_argument("--billing", choices=BILLINGS, default="auto",
+                        help="CLI engines: auto bills what the CLI would (an API key in the environment wins, and "
+                             "the run says so first); plan takes the key away so the CLI uses its sign-in; api "
+                             "needs a key")
+    parser.add_argument("--cli-path", default=None, help="CLI engines: the claude or codex binary (default: on PATH)")
+    parser.add_argument("--cli-model", default="", help="CLI engines: the model to give the CLI (default: its own)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -252,7 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--repo", type=Path, required=True, help="path to a git repository")
     run.add_argument("--issue-file", type=Path, required=True, help="issue as a file: title on the first line")
     run.add_argument("--issue-number", type=int, default=0)
-    run.add_argument("--model", default=default_spec(), help="provider:model, default from LLM_MODEL")
+    run.add_argument("--model", default=default_spec(), help="provider:model, default from LLM_MODEL (engine api)")
+    add_engine_flags(run)
     run.add_argument("--effort", default="high", help="low | medium | high | xhigh | max")
     run.add_argument("--test-cmd", default=None, help='how to run pytest, e.g. "python -m pytest"')
     run.add_argument(
@@ -358,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
     flow.add_argument("--max-usd", default=wf.DEFAULT_MAX_USD, help="the cost cap per run, in dollars")
     flow.add_argument("--test-command", default="", help="how the tests run; empty: found from the repository")
     flow.add_argument("--ref", default=wf.DEFAULT_REF, help="the version of the action: a branch, tag or commit")
+    flow.add_argument("--engine", default="api", choices=wf.ENGINES,
+                      help="api (your Anthropic key), claude-cli (your own Claude Code token) or codex-cli (your OpenAI key)")
     flow.set_defaults(func=cmd_workflow)
     args = parser.parse_args(argv)
     return args.func(args)

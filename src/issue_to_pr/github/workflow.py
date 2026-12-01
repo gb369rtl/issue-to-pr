@@ -84,6 +84,29 @@ jobs:
 """
 
 
+ENGINES = ("api", "claude-cli", "codex-cli")
+# What replaces the key line for each CLI engine: the engine, and the user's own credential from their own secret.
+ENGINE_LINES = {
+    "claude-cli": [
+        "engine: claude-cli",
+        "# Your OWN token: run `claude setup-token` on your machine and store it",
+        "# as the repository secret CLAUDE_CODE_OAUTH_TOKEN. Runs use your Claude plan.",
+        "claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+    ],
+    "codex-cli": [
+        "engine: codex-cli",
+        "# In CI Codex needs an API key: OpenAI says not to use a ChatGPT sign-in",
+        "# for CI on public or open-source repositories.",
+        "openai-api-key: ${{ secrets.OPENAI_API_KEY }}",
+    ],
+}
+ENGINE_HEADER = {
+    "claude-cli": "# runner with the official Claude Code CLI, signed in with your own token.",
+    "codex-cli": "# runner with the official Codex CLI and your own OpenAI key.",
+}
+ENGINE_SECRETS = {"api": SECRET, "claude-cli": "CLAUDE_CODE_OAUTH_TOKEN", "codex-cli": "OPENAI_API_KEY"}
+
+
 @dataclass(frozen=True)
 class WorkflowValues:
     label: str = DEFAULT_LABEL
@@ -92,6 +115,7 @@ class WorkflowValues:
     max_usd: str = DEFAULT_MAX_USD
     test_command: str = ""
     ref: str = DEFAULT_REF
+    engine: str = "api"
 
 
 def quote(text: str) -> str:
@@ -138,6 +162,8 @@ def problems(values: WorkflowValues) -> dict[str, str]:
         found["test_command"] = p
     if not re.match(r"^[A-Za-z0-9._/-]{1,100}$", values.ref):
         found["ref"] = "A branch, tag or commit of the action's repository."
+    if values.engine not in ENGINES:
+        found["engine"] = "Choose " + ", ".join(ENGINES) + "."
     return found
 
 
@@ -158,7 +184,28 @@ def render(values: WorkflowValues = WorkflowValues()) -> str:
     text = TEMPLATE
     for token, value in replacements.items():
         text = text.replace(token, value)
+    if values.engine != "api":
+        text = _for_engine(text, values.engine)
     return text
+
+
+def _for_engine(text: str, engine: str) -> str:
+    """The API workflow, turned into one for a CLI engine: its own credential instead of the Anthropic key, and
+    without the inputs that do not apply (effort; the dollar cap, since a plan is not billed per token; for
+    codex, the Claude model)."""
+    out = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        indent = line[: len(line) - len(line.lstrip())]
+        if line == "# runner with your own Anthropic key. https://gb369rtl.github.io/issue-to-pr/":
+            out += [ENGINE_HEADER[engine], "# https://gb369rtl.github.io/issue-to-pr/"]
+        elif stripped.startswith("anthropic-api-key:"):
+            out += [indent + x for x in ENGINE_LINES[engine]]
+        elif stripped.startswith(("effort:", "max-usd:")) or (engine == "codex-cli" and stripped.startswith("model:")):
+            continue
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
 
 
 def model_prices() -> list[dict[str, Any]]:

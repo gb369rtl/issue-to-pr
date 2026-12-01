@@ -91,6 +91,32 @@
   <p class="hint">Then create the label <code data-label-echo>{{ defaults.label }}</code> (Issues → Labels → New label) and add it to an issue. The issue gets a comment when the run starts and another when it ends: the pull request, or why it stopped.</p>
 </section>
 
+<section aria-labelledby="h-own-tool">
+  <h2 id="h-own-tool">Use it with your own AI tool</h2>
+  <p class="lede">The same run, driven by a coding CLI you already have instead of an API key: the official, unmodified <code>claude</code> or <code>codex</code>, run headless on your runner or your laptop. Its built-in tools are switched off; it acts only through issue-to-pr's tools, which reach your code inside the sandbox with no network. The verdict is the runner's own, whichever engine drove the agent, and every run says which way it bills before it starts. With an Anthropic API key, the form above is all you need (<code>engine: api</code>, the default).</p>
+  <div class="engines">
+    {% for e in engines %}
+    <div class="engine" id="engine-{{ e.id }}">
+      <h3>{{ e.title }} <code class="hint-inline">engine: {{ e.id }}</code></h3>
+      <p class="hint">{{ e.what }}</p>
+      <div class="workflow-file">
+        <div class="file-head">
+          <span class="label">The workflow file</span>
+          <span class="value"><code>.github/workflows/issue-to-pr.yml</code></span>
+        </div>
+        <pre class="md-source workflow" tabindex="0" aria-label="The workflow file for {{ e.title }}">{{ e.workflow }}</pre>
+      </div>
+      <p class="hint">{{ e.secret_step }}</p>
+      <p class="hint vendor-rule">{{ e.rule }} <a href="{{ e.rule_url }}">{{ e.rule_source }}</a></p>
+    </div>
+    {% endfor %}
+  </div>
+  <h3 id="h-local">On your own machine</h3>
+  <p class="hint">With your own sign-in (a Claude plan, or ChatGPT for Codex, which is for local runs only), from a clone of the repository and with Docker for the sandbox:</p>
+  <pre class="md-source run-yourself" tabindex="0">{{ local_commands }}</pre>
+  <p class="hint">An API key in your shell (<code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code>) is what the CLI bills when it is set; the run says so first, and <code>--billing plan</code> takes it away for that run. issue-to-pr never reads a CLI's login or credential files. <a href="{{ links.engines }}">How the engines work, and the vendors' rules</a>.</p>
+</section>
+
 <section aria-labelledby="h-cost">
   <h2 id="h-cost">What it costs on your key</h2>
   <table class="register prices">

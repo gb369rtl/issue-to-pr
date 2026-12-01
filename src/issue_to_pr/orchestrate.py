@@ -12,11 +12,13 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from .agent.runner import Budget, RunResult, run_issue
 from .checks import Check, describe_baseline, read_checks, run_check
+from .engines import CliEngine
 from .errors import technical
 from .issue import Issue, describe_left_out
 from .llm import LLM, Usage
@@ -60,7 +62,7 @@ async def solve_issue(
     *,
     repo: Path,
     issue: Issue,
-    llm: LLM,
+    llm: LLM | None,
     store: RunStore,
     repository: str,
     budget: Budget = Budget(),
@@ -74,22 +76,28 @@ async def solve_issue(
     run_id: str | None = None,
     should_stop: Callable[[], bool] | None = None,
     describe_error: Callable[[BaseException], str] | None = None,
+    engine: CliEngine | None = None,
 ) -> Outcome:
     """`sandbox` may be passed ready-made: a benchmark task's prebuilt image, or a LocalSandbox.
 
     `run_id` continues a run the caller already stored (the viewer queues runs);
     `should_stop` is checked between setup phases and before every model call.
+    `engine` drives the agent with the user's own CLI (claude-cli, codex-cli) instead of `llm`;
+    the sandbox, the baseline and the verdict are the same either way.
     """
+    driver: Any = engine if engine is not None else llm
+    if driver is None:
+        raise ValueError("solve_issue needs a model (llm) or a CLI engine")
     sandbox = sandbox or DockerSandbox(
         repo=repo, name=repository, test_cmd=test_cmd, install_cmd=install_cmd, base_image=base_image
     )
     if run_id is None:
         run_id = store.start_run(
             repository=repository, issue_number=issue.number, issue_title=issue.title,
-            base_commit="", provider=llm.provider, model=llm.model,
+            base_commit="", provider=driver.provider, model=driver.model,
         )
     else:
-        store.update_run(run_id, status="running", provider=llm.provider, model=llm.model)
+        store.update_run(run_id, status="running", provider=driver.provider, model=driver.model)
     seq = store.last_seq(run_id)
 
     def setup(name: str, summary: str, **kw: Any) -> None:
@@ -162,9 +170,9 @@ async def solve_issue(
             verifier = ExternalVerifier(sandbox, baseline, require_reproduction=require_reproduction,
                                         repo_checks=[Check(r["name"], r["command"]) for r in check_baseline],
                                         checks_before={r["name"]: r["passed"] for r in check_baseline})
-            result = await run_issue(
+            run = engine.run if engine is not None else partial(run_issue, llm=llm)
+            result = await run(
                 issue=issue,
-                llm=llm,
                 launcher=sandbox.launcher(),
                 store=store,
                 repository=repository,

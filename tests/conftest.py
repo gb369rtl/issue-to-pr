@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,3 +37,22 @@ def call(server, tool: str, arguments: dict | None = None):
             return await client.call_tool(tool, arguments or {})
 
     return asyncio.run(go())
+
+
+@pytest.fixture(autouse=True)
+def no_real_agent_cli(tmp_path_factory, monkeypatch):
+    """Put `claude` and `codex` stand-ins that refuse to run first on PATH, for every test.
+
+    The machine these tests run on may have the real CLIs installed and signed in to an account
+    that is not for tests. A test that needs a CLI passes the fake's path explicitly
+    (tests/fake_cli.py); anything that looks one up on PATH finds these and fails loudly.
+    """
+    guard = tmp_path_factory.getbasetemp() / "no-real-cli"
+    if not guard.exists():
+        guard.mkdir()
+        for name in ("claude", "codex"):
+            path = guard / name
+            path.write_text(f"#!{sys.executable}\nimport sys\nprint('tests must not run the real {name}', "
+                            f"file=sys.stderr)\nsys.exit(97)\n", encoding="utf-8")
+            path.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{guard}{os.pathsep}{os.environ.get('PATH', '')}")

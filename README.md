@@ -278,6 +278,8 @@ Before a run spends anything, the issue is scored with no model, and an issue th
 A run needs the minimum score (`readiness-min-score`, default 60), tests, and a reproduction or an expected-versus-actual statement. When an issue falls short, the comment lists each missing criterion with what to add, what it did find, the paper, and that no model was called; the label is removed and the step output `status` is `not_ready`. A maintainer can run it anyway: a `/agent go` comment from the repository's owner, a member or a collaborator, then the label again; or the `<label>:go` label (`issue-to-pr:go`). A run that starts says its score in the start comment. `readiness-min-score: 0` turns the check off; `watch` and `run <issue URL>` take `--readiness-min-score`.
 
 
+## Quick start
+
 With Docker, no key and nothing else installed:
 
 ```

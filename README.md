@@ -27,7 +27,6 @@ Maintainers who let an agent turn issues into pull requests get pull requests th
 
 ### Not solved yet
 
-- **Revising a pull request after review comments.** In dotnet/runtime, agent PRs a person also pushed to succeeded 86.2% of the time, against 55.1% without. A run is one-shot today. It would take a `/agent revise` command from someone with write access that starts a run on the same branch, seeded with the diff and the review comments.
 - **A trustworthy resolve rate, and whether its pull requests would be merged.** Five real issues have run with Claude Opus 5.5: 2 resolved by the hidden tests, at $0.28 an attempt ([RESULTS](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55)). That is too few for a rate, and its own check passed three patches the hidden tests failed. A 50-task run, the mini-SWE-agent control and people judging the blinded sample are still to do.
 - **A wrong reading of the issue.** The agent writes its own reproducing test, so a misread issue produces a test that encodes the misreading, and the verdict passes it. Closing this would take the issue's author approving the reproducing test before the fix, or differential and mutation tests.
 - **Injected text that steers the content of the patch.** The Docker sandbox stops exfiltration, but the diff rules do not read what the code does. A static security scan in the verdict, and a review flag on new `subprocess`, `eval` or network calls, would narrow it.
@@ -147,6 +146,7 @@ The runner's minutes are GitHub's: free on public repositories with GitHub-hoste
 | `max-minutes` | `20` | The agent's time limit |
 | `max-usd-per-month` | none | [A monthly cap](#cost-and-plan-usage-guard) for API billing in this repository; a run's cap is lowered to what is left |
 | `max-runs-per-day` | `10` | On a plan (a CLI engine with `claude_code_oauth_token`), the most runs a day; `0` for none |
+| `max-revisions` | `2` | [Revisions](#revising-its-own-pull-request-agent-revise-reviews-and-one-ci-retry) a pull request after `/agent revise` or a review requesting changes; `0` for none |
 | `readiness-min-score` | `60` | [Agent-readiness](#is-the-issue-ready-for-an-agent-checked-before-anything-is-spent): below this score (no model) the issue is told what is missing instead of run; `0` turns it off |
 | `draft` | `true` | Open the pull request as a draft |
 | `upload-trajectory` | `true` | Upload the trajectory, patch and summary as an artifact |
@@ -290,6 +290,40 @@ A cap per run does not stop a busy month, and a plan is not billed in dollars at
 - **Plain failures, and a watcher that backs off.** A plan's usage limit, a rate limit and a bad login are each said in a sentence that tells them apart (see [Use it with your own AI tool](#use-it-with-your-own-ai-tool)). After a usage limit the watcher starts nothing else until the limit resets (or an hour), after a rate limit or an overloaded API for five minutes, and says so, instead of running through the queue.
 
 **Where the record is.** In the Action, in the repository itself: each run's end comment carries a hidden marker (`<!-- issue-to-pr:run {...} -->`, invisible on GitHub) with its engine, billing and cost, and the guard reads the markers in comments by the workflow's bot (`github-actions[bot]`) this month, so it needs no storage, cache or extra permission, and anyone can audit it; a marker in anyone else's comment is ignored. Runs in flight at the same moment do not see each other, so the cap has a margin of those runs. A cap that cannot be checked (the listing fails) stops the run rather than letting it through. In watch mode and for `run <issue URL>`, the record is `~/.local/state/issue-to-pr/ledger.json`, shared by every repository watched on the machine, since it is one person's money and one person's plan. The step output `status` is `capped` when a cap stopped the run.
+
+## Revising its own pull request: `/agent revise`, reviews, and one CI retry
+
+In dotnet/runtime, agent pull requests a person also pushed to succeeded 86.2% of the time, against 55.1% without ([Toub, .NET Blog](https://devblogs.microsoft.com/dotnet/ten-months-with-cca-in-dotnet-runtime/)). issue-to-pr now revises its own pull requests, and re-runs the whole independent verdict on each revision, which neither Copilot nor claude-code-action does:
+
+- **`/agent revise <what to change>`**, as a comment on one of its pull requests, from the repository's owner, a member or a collaborator; or **a review that requests changes** from one of them. The agent gets the issue, the request, and the trusted reviewers' review bodies and line comments (anyone else's are left out), as data.
+- **One automatic retry when CI fails** on its pull request, with the failed jobs, steps and the tail of their logs, if the workflow names your CI workflow (below). GitHub does not start CI for a pull request opened with the workflow's own token, so this happens after a person pushes to it or re-runs CI.
+- **The same verdict, on the whole change.** The sandbox is built from the pull request's base, the baseline is taken there, and the pull request's current change is applied to the agent's workspace before it starts. The runner then checks the whole change against the base in a fresh container, exactly as for the first run. A verified revision is pushed as one new commit on the branch (never forced, so a branch someone moved is not overwritten), the pull request's description is replaced with the new verdict, and the pull request gets a comment; a revision that fails pushes nothing and says why.
+- **Loop guards**: only owners, members and collaborators (GitHub's `author_association`) can ask; never a bot, and never issue-to-pr's own comments (and GitHub starts no workflow for the workflow token's own pushes and comments); at most `max-revisions` (default 2) revisions a pull request, each attempt counted from markers in issue-to-pr's own comments; at most one automatic retry after a CI failure, ever, on each pull request. The cost and plan guards apply to revisions too.
+- **`/agent go`** on an issue, from a maintainer, starts a run without the label and runs it even if the readiness check would not.
+
+These need the workflow to listen for comments and reviews: `issue-to-pr workflow --revise --ci-workflow CI` prints it (`CI` being your CI workflow's `name:`), with these triggers and a job condition that keeps strangers and bots out before a runner starts:
+
+```yaml
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  # To read why CI failed on its pull request.
+  actions: read
+```
+
+Without `--ci-workflow` there is no `workflow_run` trigger and no `actions: read`. The program checks every condition again whatever the workflow's `if:` says.
 
 ## Quick start
 
@@ -550,6 +584,8 @@ The readiness tests (`tests/test_readiness.py`) score the demo issue 100, a vagu
 
 The guard's tests (`tests/test_guard.py`) read the record back from end-comment markers, count only the bot's own (a stranger's forged marker is ignored), lower a run's cap to what is left of the month, refuse a run once the month is spent before even the free key check, refuse when the record cannot be read, read nothing without a cap, cap plan runs a day, keep the watcher's file record across restarts, and show the watcher pausing after a plan's usage limit with the next issue left waiting.
 
+The revision tests (`tests/test_revise.py`) start from a remote whose pull-request branch holds an earlier fix: `/agent revise` from a member pushes one new commit on top of the branch with only the new change, after the verdict on the whole change from the base, with the trusted reviewer's line comment in the prompt and a stranger's left out; a review requesting changes and a CI failure (with the failed job, step and log tail) each start one; a second CI failure does not; a revision that fails pushes nothing; strangers, bots, other comments and approving reviews are ignored; the revision limit is said once; and the generated workflow listens only as described.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -592,6 +628,8 @@ src/issue_to_pr/
   viewer/        the web app: New run form and run queue (service.py), routes (app.py), the change
                  sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts,
                  and the static replay of recorded runs (replay.py)
+  github/revise.py  /agent revise, reviews requesting changes and one CI retry: the triggers, their guards, the
+                 revision run on the whole change from the base, and the push on top of the branch
   github/watch.py  local mode: the watcher, its state file and lock, Ctrl-C, and `run <issue URL>`
   engines/       the CLI engines: the user's own claude or codex, headless, with only issue-to-pr's tools
                  (runner.py: the hub and the stream watch; gateway.py: the MCP server the CLI starts;
@@ -636,6 +674,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | A cost ceiling set per repository | In the Action, a cap per run (default $0.50) that the run stops before passing: the spend so far plus the last call's cost | The money is the user's, and a cap checked only after spending can pass it by a whole call. |
 | Claude Opus 5.5 by default | The Action defaults to Claude Haiku 5.5 at high effort; Sonnet 5.5 and Opus 5.5 are a choice in the workflow | The person trying it pays, and Haiku 5.5 costs a fortieth of Opus 5.5 per token. |
 | One model, called from the runner | Also the user's own coding CLI as the engine (`claude-cli`, `codex-cli`), run unmodified and headless with its built-in tools off and only issue-to-pr's tools, through a gateway MCP server that relays to the runner | People already pay for these tools and ask to use them ([claude-code-action#4](https://github.com/anthropics/claude-code-action/issues/4)). The sandbox, the verdict and the record stay with the runner, so the engine cannot weaken them. |
+| Runs are one-shot | A maintainer's `/agent revise`, a review requesting changes, or a CI failure on its own pull request (once) starts a revision, verified again on the whole change | Revised agent pull requests succeed far more often (86.2% against 55.1% in dotnet/runtime). |
 | A webhook server, or the Action, starts runs | Also `issue-to-pr watch` on the user's own machine: polls labelled issues, one run at a time, with a state file so a restart never runs a label twice | The user's own installed CLI and sign-in live on their machine, and a ChatGPT sign-in is only for local runs. |
 | — | A GitHub Pages site: its front door is the live install page for the GitHub Action, and behind it static replay pages of recorded runs, built from `replay/data/` by the viewer's own templates | No server of ours runs the agent for strangers: the build server is temporary and the project runs code. The live form is the Action, on the visitor's own runner and key; the replays show real runs with nothing to keep running. |
 

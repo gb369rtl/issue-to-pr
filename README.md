@@ -91,7 +91,8 @@ Then create the label (Issues → Labels → New label, or `gh label create issu
 
 ### What a run does
 
-- Comments on the issue that it has started, with the model, the cap, the test command and a link to the workflow run.
+- Scores the issue for agent-readiness with no model, and stops with a comment saying what is missing if it is not ready ([below](#is-the-issue-ready-for-an-agent-checked-before-anything-is-spent)).
+- Comments on the issue that it has started, with the model, the cap, the test command, the readiness score and a link to the workflow run.
 - Checks the key with `GET /v1/models`, which costs nothing. A key Anthropic rejects gets a comment saying so, and nothing else runs.
 - Reads the issue as it was when it was labelled, and only the comments of the repository's owner, members and collaborators and of the issue's author, as the App does.
 - Clones the default branch and finds what it needs there: the tests (`python -m pytest` when the repository has pytest configuration or `test_*.py` files), how to install them (`requirements*.txt`, then `pip install -e .` with any `test` or `dev` extras and dependency groups), and the Python version (`.python-version`, else the newest that `requires-python` allows, else 3.14). Each can be set in the workflow instead.
@@ -144,6 +145,7 @@ The runner's minutes are GitHub's: free on public repositories with GitHub-hoste
 | `python-version` | found | The sandbox's Python, as `python:<version>-slim-trixie` |
 | `attempts` | `3` | Fixes the agent may submit to the runner's check |
 | `max-minutes` | `20` | The agent's time limit |
+| `readiness-min-score` | `60` | [Agent-readiness](#is-the-issue-ready-for-an-agent-checked-before-anything-is-spent): below this score (no model) the issue is told what is missing instead of run; `0` turns it off |
 | `draft` | `true` | Open the pull request as a draft |
 | `upload-trajectory` | `true` | Upload the trajectory, patch and summary as an artifact |
 | `github-token` | the workflow's | Leave it as it is |
@@ -257,7 +259,24 @@ uv run issue-to-pr run https://github.com/OWNER/REPO/issues/7 --engine claude-cl
 | `--interval` | `60` | seconds between polls |
 | `--once` | off | poll once, run what is labelled, and exit (for cron) |
 | `--state` | `~/.local/state/issue-to-pr/OWNER__REPO.json` | the state file |
+| `--readiness-min-score` | `60` | the agent-readiness minimum; `0` turns the check off |
 | `--no-draft` | off | open ordinary pull requests |
+
+## Is the issue ready for an agent? Checked before anything is spent
+
+Before a run spends anything, the issue is scored with no model, and an issue that is not ready gets a comment saying exactly what is missing instead of a run. The criteria follow Sayagh, "What makes an issue agent-ready?" ([arXiv 2512.21426](https://arxiv.org/abs/2512.21426), 2025): in 3,180 Copilot pull requests, well-scoped issues merged about 16% more often, self-contained ones about 17% more, and ones with clear expected behaviour about 11% more, while issues that depend on outside configuration, environments or APIs merged less. No major issue-to-PR agent refuses an issue up front; they spend first and open a pull request someone has to reject.
+
+| Criterion | Weight | Passes when |
+|---|---:|---|
+| A way to reproduce it | 25 | a code block, a traceback, a `>>>` session, a call such as `format_duration(90)`, or steps |
+| Expected and actual behaviour | 20 | it says what was expected and what happened instead |
+| Where in the code | 20 | it names a file, function or class **that exists in the repository** (checked against the clone) |
+| Tests the runner can run | 15 | the repository has pytest tests (without them the run never starts) |
+| A small, focused problem | 10 | neither a few words nor a large change ("refactor", "rewrite", "add support for", more than five files) |
+| Shows with the code alone | 10 | no credentials, databases, networks, production or flaky timing |
+
+A run needs the minimum score (`readiness-min-score`, default 60), tests, and a reproduction or an expected-versus-actual statement. When an issue falls short, the comment lists each missing criterion with what to add, what it did find, the paper, and that no model was called; the label is removed and the step output `status` is `not_ready`. A maintainer can run it anyway: a `/agent go` comment from the repository's owner, a member or a collaborator, then the label again; or the `<label>:go` label (`issue-to-pr:go`). A run that starts says its score in the start comment. `readiness-min-score: 0` turns the check off; `watch` and `run <issue URL>` take `--readiness-min-score`.
+
 
 ## Quick start
 
@@ -514,6 +533,8 @@ The CLI engines are tested with fake `claude` and `codex` binaries (`tests/fake_
 
 The watcher's tests (`tests/test_watch.py`) poll a fake repository with several issues: each labelled issue runs once, oldest label first, and a restart runs nothing again while a new label does; the issue author's comments after the label are left out; a bot's label is recorded and never run; a run cut off by a crash is reported on its issue and not repeated; Ctrl-C stops the current run and starts no other; a second watcher on the same state is refused; the real `watch` command, as a process against the fake GitHub over HTTP, exits cleanly on SIGINT; and the fake `claude` drives a run end to end that pushes a verified fix, with the shell's API key kept from the CLI on `--billing plan`.
 
+The readiness tests (`tests/test_readiness.py`) score the demo issue 100, a vague issue below the minimum with each gap named, a traceback as a reproduction that names the code, names absent from the repository as no location, and a feature request that needs credentials as neither focused nor self-contained; in the Action, an issue that is not ready gets the comment and no model call, `/agent go` from a member or the `:go` label runs it anyway, a stranger's `/agent go` does not, and a minimum of 0 turns the check off.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -545,6 +566,7 @@ src/issue_to_pr/
   agent/         the loop, the system prompt, the runner's submit/give_up tools, server launchers
   sandbox/       image build (repository snapshot or benchmark task image), the locked-down container,
                  and the local sandbox (scratch copies, no isolation)
+  readiness.py   the agent-readiness check, with no model, before anything is spent
   rules.py       the diff rules
   verdict.py     the verdict computed in a fresh container
   orchestrate.py one issue end to end

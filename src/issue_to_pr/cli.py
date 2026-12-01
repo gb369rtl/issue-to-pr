@@ -69,7 +69,8 @@ def _local_inputs(args: argparse.Namespace, model: str) -> dict[str, str]:
               "ITP_MAX_USD": str(args.max_usd), "ITP_ATTEMPTS": str(args.attempts),
               "ITP_MAX_MINUTES": str(args.max_minutes), "ITP_TEST_COMMAND": args.test_cmd or "",
               "ITP_INSTALL_COMMAND": args.install_cmd or "", "ITP_PYTHON_VERSION": args.python_version or "",
-              "ITP_DRAFT": "false" if args.no_draft else "true"}
+              "ITP_DRAFT": "false" if args.no_draft else "true",
+              "ITP_READINESS_MIN_SCORE": str(args.readiness_min_score)}
     return values
 
 
@@ -433,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--python-version", default="", help="issue URL: the sandbox's Python (default: found)")
     run.add_argument("--label", default="issue-to-pr", help=argparse.SUPPRESS)
     run.add_argument("--no-draft", action="store_true", help="issue URL: open an ordinary pull request, not a draft")
+    run.add_argument("--readiness-min-score", type=int, default=60,
+                     help="issue URL: below this agent-readiness score (0-100, no model) it is not run; 0: no check")
     run.add_argument("--server-url", default="https://github.com", help=argparse.SUPPRESS)
     run.add_argument("--attempts", type=int, default=3)
     run.add_argument("--max-usd", type=float, default=5.0)
@@ -534,6 +537,9 @@ def main(argv: list[str] | None = None) -> int:
     watch.add_argument("--install-cmd", default="", help="how the sandbox installs it (default: found)")
     watch.add_argument("--python-version", default="", help="the sandbox's Python (default: found)")
     watch.add_argument("--no-draft", action="store_true", help="open ordinary pull requests, not drafts")
+    watch.add_argument("--readiness-min-score", type=int, default=60,
+                       help="below this agent-readiness score (0-100, no model) an issue is not run but told what is "
+                            "missing; 0: no check")
     watch.add_argument("--interval", type=float, default=60.0, help="seconds between polls (default 60)")
     watch.add_argument("--once", action="store_true", help="poll once, run what is labelled, then exit")
     watch.add_argument("--state", type=Path, default=None,

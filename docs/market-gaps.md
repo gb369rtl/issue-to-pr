@@ -66,3 +66,24 @@ rules and the independent verdict are the same as in the Action. README:
 **Still open.** Polling, not webhooks (a label waits up to one interval). The issue's body is read
 when the watcher picks it up, so an edit made between the label and the next poll is used; the
 Action reads it from the label event itself. GitHub only; no Linear or GitLab source.
+
+## 3. Is the issue ready for an agent? Checked before anything is spent
+
+**Evidence.** Issue clarity predicts merges: in 3,180 Copilot pull requests, well-scoped issues
+merged about 16% more, self-contained ones about 17%, and ones with "clear expected and edge
+behaviors" about 11%; issues depending on external configuration, environments or APIs merged less;
+"Low-quality issues also waste human effort, as reviewers must analyze large, misaligned code
+changes that are rejected" ([Sayagh, arXiv 2512.21426](https://arxiv.org/abs/2512.21426)).
+gh-aw's auto-triage labels issues but does not gate a fixer; no major issue-to-PR agent refuses or
+scores an issue before spending in the sources found.
+
+**What issue-to-pr does now.** A rule-based score (no model) on reproduction, expected versus actual,
+code named and found in the repository, tests, scope and self-containment, before the start comment
+or any model call; a comment listing exactly what is missing when it is not ready; `/agent go` from
+a maintainer or the `<label>:go` label to run anyway. README:
+[Agent-readiness](../README.md#is-the-issue-ready-for-an-agent-checked-before-anything-is-spent).
+Proof: [tests/test_readiness.py](../tests/test_readiness.py).
+
+**Still open.** The weights are a judgement from the paper's findings, not fitted: whether the score
+predicts merges on issue-to-pr's own runs is not measured yet. English keywords only. A cheap-model
+second opinion, as the notes suggest, is not built.

@@ -49,6 +49,7 @@ from ..engines import ENGINES, CliEngine, EngineConfig, EngineError
 from ..engines.errors import not_installed
 from ..errors import friendly_error, root_cause
 from ..orchestrate import Outcome, solve_issue
+from ..readiness import DEFAULT_MINIMUM, Readiness, assess, forced, not_ready_comment
 from ..review import describe
 from ..sandbox.docker import docker_status
 from ..store import RunStore, trajectory_text
@@ -136,6 +137,7 @@ class Inputs:
     python_version: str = ""
     draft: bool = True
     engine: str = "api"
+    readiness_min_score: int = DEFAULT_MINIMUM
 
     @property
     def model_name(self) -> str:
@@ -196,8 +198,9 @@ def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
     if python_version and not re.match(r"^3\.\d{1,2}$", python_version):
         problems.append(f"the `python-version` input is `{python_version}`; give a version such as 3.13")
     draft = get("ITP_DRAFT", "true").lower() not in ("false", "no", "0")
+    readiness = int(number("ITP_READINESS_MIN_SCORE", str(DEFAULT_MINIMUM), 0, 100, "readiness-min-score"))
     return Inputs(label, model, effort, max_usd, attempts, max_minutes, test_command, install_command,
-                  python_version, draft, engine if engine in ENGINES else "api"), problems
+                  python_version, draft, engine if engine in ENGINES else "api", readiness), problems
 
 
 @dataclass(frozen=True)
@@ -465,7 +468,7 @@ class LocalEngine:
 
 @dataclass
 class Result:
-    status: str  # ignored | not_started | skipped | pull_request | branch_pushed | commented | error
+    status: str  # ignored | not_started | not_ready | skipped | pull_request | branch_pushed | commented | error
     exit_code: int = 0
     url: str = ""
     run_id: str = ""
@@ -522,6 +525,8 @@ class ActionRun:
         self.origin = origin
         self.labelled = labelled
         self.local_engine = local_engine
+        self.readiness: Readiness | None = None
+        self.forced_by: str | None = None
         self.gh: GitHub | None = None
         self.store: RunStore | None = None
         self.run_id = ""
@@ -687,7 +692,8 @@ class ActionRun:
         snapshot = Job(ctx.owner, ctx.name, number, installation_id=0, trigger="label", requested_by=sender,
                        requested_at=event_issue.get("updated_at") or "", title=event_issue.get("title") or "",
                        body=event_issue.get("body") or "")
-        issue = issue_from_github({**data, "number": number}, self.gh.comments(number), snapshot=snapshot)
+        raw_comments = self.gh.comments(number)
+        issue = issue_from_github({**data, "number": number}, raw_comments, snapshot=snapshot)
 
         ctx.workdir.mkdir(parents=True, exist_ok=True)
         self.store = RunStore(ctx.workdir / "runs.sqlite3")
@@ -704,8 +710,14 @@ class ActionRun:
             python, python_how = detect_python(clone, inputs.python_version)
             self.log.line(f"Tests: {test_cmd} ({test_how}); install: {install_cmd} ({install_how}); "
                           f"Python {python} ({python_how})")
+            if inputs.readiness_min_score > 0:
+                not_ready = self._readiness(issue, clone, raw_comments, data.get("labels") or [])
+                if not_ready is not None:
+                    return not_ready
             self.run_id = self.store.start_run(repository=ctx.repository, issue_number=number, issue_title=issue.title,
                                                base_commit="", provider=self._provider, model=self._model)
+            if self.readiness is not None:
+                self.store.merge_result(self.run_id, {"readiness": self.readiness.to_json(), "forced": self.forced_by})
             self.comment(self._start_text(test_cmd, test_how, python))
             budget = Budget(max_usd=inputs.max_usd, max_seconds=inputs.max_minutes * 60,
                             max_attempts=inputs.attempts, stop_before_cap=True)
@@ -733,6 +745,25 @@ class ActionRun:
             if outcome.ready_for_pr:
                 return self._publish(clone, outcome, issue.title, default_branch, git_env, facts)
             return self._report_failure(outcome, facts)
+
+    # -- before anything is spent: is the issue ready for an agent?
+
+    def _readiness(self, issue: Any, clone: Path, comments: list[dict[str, Any]],
+                   labels: list[dict[str, Any]]) -> Result | None:
+        """Score the issue with no model; when it is not ready and no maintainer forced it, say what is missing."""
+        minimum = self.inputs.readiness_min_score
+        self.readiness = assess(issue, clone, tests_found=True, minimum=minimum)
+        self.forced_by = forced(comments, labels, self.label)
+        verdict = "ready" if self.readiness.ready else "not ready"
+        self.log.line(f"Readiness: {self.readiness.score} of 100, {verdict} (a run needs {minimum})"
+                      + (f"; run anyway: {self.forced_by}" if self.forced_by and not self.readiness.ready else ""))
+        if self.readiness.ready or self.forced_by:
+            return None
+        body = not_ready_comment(self.readiness, label=self.label if self.labelled else None, minimum=minimum)
+        self.comment(body)
+        missing = ", ".join(c.key for c in self.readiness.criteria if not c.passed)
+        return Result("not_ready", 0, reason=f"not ready for an agent ({self.readiness.score} of 100; missing: {missing})",
+                      summary=body)
 
     # -- the engine
 
@@ -802,6 +833,9 @@ class ActionRun:
             "",
             *how,
             f"- Tests: `{test_cmd}` ({test_how}), with Python {python}",
+            *([f"- Ready for an agent: {self.readiness.score} of 100"
+               + (f"; below {self.readiness.minimum}, run anyway: {self.forced_by}" if not self.readiness.ready else "")]
+              if self.readiness is not None else []),
             "- Sandbox: a Docker container on this workflow's runner, with no network and no token",
         ]
         if self.ctx.run_url:
@@ -1000,10 +1034,12 @@ def main(environ: MutableMapping[str, str] | None = None, stream: TextIO | None 
     run = ActionRun(ctx, inputs, secrets, problems, stream=stream)
     result = run.run()
     write_outputs(ctx, result, run.redact)
-    level = {"pull_request": "notice", "commented": "warning", "skipped": "notice"}.get(result.status, "error")
+    level = {"pull_request": "notice", "commented": "warning", "skipped": "notice",
+             "not_ready": "notice"}.get(result.status, "error")
     if result.status != "ignored":
         what = {"pull_request": f"Opened {result.url}", "commented": f"No pull request: {result.reason}.",
-                "skipped": f"Not started: {result.reason}."}.get(result.status, f"{result.status}: {result.reason}")
+                "skipped": f"Not started: {result.reason}.",
+                "not_ready": f"Not started: {result.reason}."}.get(result.status, f"{result.status}: {result.reason}")
         run.log.annotate(level, what)
     return result.exit_code
 

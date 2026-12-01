@@ -81,7 +81,7 @@ def _claude(config: EngineConfig, environ: Mapping[str, str], status: str | None
         return Billing(name, "plan-token",
                        "This run uses your Claude plan through CLAUDE_CODE_OAUTH_TOKEN (a token from "
                        "`claude setup-token`): it draws on your plan's usage limits, with no API charges." + removed,
-                       drop=drop_keys)
+                       env={"CLAUDE_CODE_OAUTH_TOKEN": environ["CLAUDE_CODE_OAUTH_TOKEN"]}, drop=drop_keys)
     method = (status or "").strip()
     if method == "none":
         return Billing(name, "login", "", drop=drop_keys,

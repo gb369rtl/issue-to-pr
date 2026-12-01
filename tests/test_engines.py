@@ -110,6 +110,13 @@ def test_the_users_own_setup_token_bills_their_plan():
     assert FAKE_TOKEN not in repr(billing)
 
 
+def test_a_setup_token_already_in_the_shell_reaches_the_cli():
+    billing = decide_billing(EngineConfig("claude-cli", billing="plan"),
+                             environ(CLAUDE_CODE_OAUTH_TOKEN=FAKE_TOKEN, ANTHROPIC_API_KEY=FAKE_KEY))
+    assert billing.route == "plan-token" and billing.env == {"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}
+    assert "ANTHROPIC_API_KEY" in billing.drop
+
+
 def test_a_claude_that_is_not_signed_in_is_refused_before_it_runs():
     billing = decide_billing(EngineConfig("claude-cli"), environ(), "none")
     assert billing.problem and "not signed in" in billing.problem

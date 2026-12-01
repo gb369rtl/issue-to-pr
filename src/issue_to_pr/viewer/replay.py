@@ -419,6 +419,38 @@ def measured(manifest: dict[str, Any], data_dir: Path = DATA_DIR) -> list[dict[s
     return out
 
 
+ENGINE_CARDS = (
+    {"id": "claude-cli", "title": "Claude Code, on your Claude plan",
+     "what": ("The runner installs the official Claude Code CLI and runs it with `claude -p`, signed in with your own "
+              "token. The run draws on your plan's usage limits, not dollars."),
+     "secret_step": ("Run `claude setup-token` on your own machine and store the token as the repository secret "
+                     "CLAUDE_CODE_OAUTH_TOKEN (`gh secret set CLAUDE_CODE_OAUTH_TOKEN`). It goes only to the claude "
+                     "process, is never written or logged, and is tied to your own subscription: for a secret several "
+                     "people share, Anthropic recommends an API key instead (anthropic-api-key works here too)."),
+     "rule": ("Anthropic: an end user may sign in to \"the unmodified Claude Code binary with their own Claude "
+              "subscription\"; tools \"may not collect, store, or intermediate Claude.ai credentials\"."),
+     "rule_source": "Claude Code: Legal and compliance", "rule_url": "https://code.claude.com/docs/en/legal-and-compliance"},
+    {"id": "codex-cli", "title": "Codex, on your OpenAI key",
+     "what": ("The runner installs the official Codex CLI and runs `codex exec --json` with your OpenAI API key. "
+              "A ChatGPT sign-in works in local mode only."),
+     "secret_step": ("Store your OpenAI API key as the repository secret OPENAI_API_KEY (`gh secret set OPENAI_API_KEY`). "
+                     "It goes only to the codex process, as CODEX_API_KEY, and is never written or logged."),
+     "rule": ("OpenAI: \"The right way to authenticate automation is with an API key\", and for a ChatGPT sign-in in "
+              "CI, \"Do not use this workflow for public or open-source repositories.\""),
+     "rule_source": "Maintain Codex account auth in CI/CD", "rule_url": "https://learn.chatgpt.com/docs/auth/ci-cd-auth"},
+)
+LOCAL_COMMANDS = """\
+git clone https://github.com/gb369rtl/issue-to-pr && cd issue-to-pr && uv sync
+# one issue, written in a file, on a repository on your machine
+uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine claude-cli
+uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine codex-cli"""
+
+
+def engine_cards() -> list[dict[str, Any]]:
+    """The front door's "your own AI tool" blocks, each with the exact workflow file `issue-to-pr workflow --engine` prints."""
+    return [{**card, "workflow": wf.render(wf.WorkflowValues(engine=card["id"]))} for card in ENGINE_CARDS]
+
+
 def front_door(project: str, replays: list[Replay], runs_measured: list[dict[str, Any]] | None = None) -> Page:
     """The live install page: use it on your repository, then see a recorded run, then run it yourself."""
     defaults = {"label": wf.DEFAULT_LABEL, "model": wf.DEFAULT_MODEL, "effort": wf.DEFAULT_EFFORT,
@@ -429,7 +461,9 @@ def front_door(project: str, replays: list[Replay], runs_measured: list[dict[str
         "workflow": wf.render(), "template": wf.TEMPLATE, "defaults": defaults,
         "models": wf.model_prices(), "efforts": wf.EFFORTS,
         "numbers": headline(replays), "picks": picks(replays), "measured": runs_measured or [],
+        "engines": engine_cards(), "local_commands": LOCAL_COMMANDS,
         "links": {"prices": f"{project}/blob/main/src/issue_to_pr/llm/prices.json",
+                  "engines": f"{project}#use-it-with-your-own-ai-tool",
                   "results": f"{project}/blob/main/RESULTS.md", "action": f"{project}/blob/main/action.yml"},
     })
 

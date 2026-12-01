@@ -186,3 +186,22 @@ def test_the_kept_action_run_holds_nothing_private():
         body = p.read_text(encoding="utf-8")
         assert not re.search(r"sk-ant-|budget-gate|gh[pousr]_[A-Za-z0-9]{8}|/home/(?!agent/)|/Users/|@gmail|"
                              r"BEGIN [A-Z ]*PRIVATE KEY", body), p
+
+
+def test_the_your_own_ai_tool_section_shows_each_engine_with_its_exact_workflow(page):
+    heads = [text for _, text in re.findall(r'<h2 id="([^"]+)">([^<]+)</h2>', page)]
+    assert heads.index("Use it with your own AI tool") == heads.index("Use it on your repository") + 1
+    section = page[page.index('id="h-own-tool"'):page.index('id="h-cost"')]
+    assert "engine: api" in section  # the form above, the default
+    for engine, secret, rule_url in (("claude-cli", "CLAUDE_CODE_OAUTH_TOKEN", "https://code.claude.com/docs/en/legal-and-compliance"),
+                                     ("codex-cli", "OPENAI_API_KEY", "https://learn.chatgpt.com/docs/auth/ci-cd-auth")):
+        block = section[section.index(f'id="engine-{engine}"'):]
+        shown = html.unescape(re.search(r'<pre class="md-source workflow"[^>]*>(.*?)</pre>', block, re.DOTALL).group(1))
+        assert shown == wf.render(wf.WorkflowValues(engine=engine))
+        step = parse(shown)["jobs"]["fix"]["steps"][0]["with"]
+        assert step["engine"] == engine and "anthropic-api-key" not in step
+        assert f"${{{{ secrets.{secret} }}}}" in shown and f'href="{rule_url}"' in block
+    text = html.unescape(re.sub(r"<[^>]+>", "", section))
+    assert "claude setup-token" in text and "Do not use this workflow for public or open-source repositories" in text
+    assert "--engine claude-cli" in text and "--engine codex-cli" in text
+    assert "never reads a CLI's login or credential files" in text

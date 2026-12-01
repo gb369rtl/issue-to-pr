@@ -393,7 +393,8 @@ def cmd_workflow(args: argparse.Namespace) -> int:
     from .github.workflow import WorkflowValues, render
 
     values = WorkflowValues(label=args.label, model=args.model.removeprefix("anthropic:"), effort=args.effort,
-                            max_usd=args.max_usd, test_command=args.test_command, ref=args.ref, engine=args.engine)
+                            max_usd=args.max_usd, test_command=args.test_command, ref=args.ref, engine=args.engine,
+                            revise=args.revise or bool(args.ci_workflow), ci_workflow=args.ci_workflow)
     try:
         sys.stdout.write(render(values))
     except ValueError as exc:
@@ -575,6 +576,10 @@ def main(argv: list[str] | None = None) -> int:
     flow.add_argument("--ref", default=wf.DEFAULT_REF, help="the version of the action: a branch, tag or commit")
     flow.add_argument("--engine", default="api", choices=wf.ENGINES,
                       help="api (your Anthropic key), claude-cli (your own Claude Code token) or codex-cli (your OpenAI key)")
+    flow.add_argument("--revise", action="store_true",
+                      help="also start on /agent go and /agent revise from maintainers, and on reviews requesting changes")
+    flow.add_argument("--ci-workflow", default="",
+                      help="with --revise: your CI workflow's name, to retry once when it fails on issue-to-pr's pull request")
     flow.set_defaults(func=cmd_workflow)
     args = parser.parse_args(argv)
     return args.func(args)

@@ -116,6 +116,8 @@ class WorkflowValues:
     test_command: str = ""
     ref: str = DEFAULT_REF
     engine: str = "api"
+    revise: bool = False  # also listen for /agent go, /agent revise and reviews requesting changes
+    ci_workflow: str = ""  # and, by its name, for the repository's CI failing on issue-to-pr's pull request
 
 
 def quote(text: str) -> str:
@@ -164,6 +166,8 @@ def problems(values: WorkflowValues) -> dict[str, str]:
         found["ref"] = "A branch, tag or commit of the action's repository."
     if values.engine not in ENGINES:
         found["engine"] = "Choose " + ", ".join(ENGINES) + "."
+    if values.ci_workflow and (not values.revise or not re.match(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$", values.ci_workflow)):
+        found["ci_workflow"] = "The name of your CI workflow (letters, digits, spaces, . _ -), with revisions on."
     return found
 
 
@@ -186,7 +190,41 @@ def render(values: WorkflowValues = WorkflowValues()) -> str:
         text = text.replace(token, value)
     if values.engine != "api":
         text = _for_engine(text, values.engine)
+    if values.revise:
+        text = _with_revisions(text, values.label, values.ci_workflow)
     return text
+
+
+def _with_revisions(text: str, label: str, ci_workflow: str) -> str:
+    """The workflow, also started by `/agent go` on an issue and `/agent revise` on its pull request from a
+    maintainer, by a review requesting changes, and (with a CI workflow's name) by that CI failing on its branch.
+    The job's `if:` keeps strangers and bots out before a runner even starts; the program checks again."""
+    events = ["on:", "  issues:", "    types: [labeled]", "  issue_comment:", "    types: [created]",
+              "  pull_request_review:", "    types: [submitted]"]
+    if ci_workflow:
+        events += ["  workflow_run:", f"    workflows: [{quote(ci_workflow)}]", "    types: [completed]"]
+    text = text.replace("on:\n  issues:\n    types: [labeled]\n", "\n".join(events) + "\n")
+    if ci_workflow:
+        text = text.replace("  issues: write\n", "  issues: write\n  # To read why CI failed on its pull request.\n"
+                                                 "  actions: read\n", 1)
+    text = text.replace("# One run per issue at a time.\n", "# One run per issue or pull request at a time.\n")
+    text = text.replace("group: issue-to-pr-${{ github.event.issue.number }}",
+                        "group: issue-to-pr-${{ github.event.issue.number || github.event.pull_request.number || "
+                        "github.event.workflow_run.head_branch }}")
+    condition = [
+        f"(github.event_name == 'issues' && github.event.label.name == '{label}') ||",
+        "(github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot' &&",
+        " contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.comment.author_association) &&",
+        " (startsWith(github.event.comment.body, '/agent go') || startsWith(github.event.comment.body, '/agent revise'))) ||",
+        "(github.event_name == 'pull_request_review' && github.event.review.state == 'changes_requested' &&",
+        " startsWith(github.event.pull_request.head.ref, 'issue-to-pr/issue-'))",
+    ]
+    if ci_workflow:
+        condition[-1] += " ||"
+        condition += ["(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' &&",
+                      " startsWith(github.event.workflow_run.head_branch, 'issue-to-pr/issue-'))"]
+    block = "    if: >-\n" + "\n".join("      " + c for c in condition)
+    return text.replace(f"    if: github.event.label.name == '{label}'", block)
 
 
 def _for_engine(text: str, engine: str) -> str:

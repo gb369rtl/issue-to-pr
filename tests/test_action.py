@@ -484,8 +484,11 @@ def test_action_yml_passes_every_input_through_env_and_never_into_the_script():
     action = parse((ROOT / "action.yml").read_text())
     declared = set(action["inputs"])
     text = (ROOT / "action.yml").read_text()
-    assert set(re.findall(r"inputs\.([a-z-]+)", text)) <= declared
-    assert action["inputs"]["anthropic-api-key"]["required"] is True
+    assert set(re.findall(r"inputs\.([a-z_-]+)", text)) <= declared
+    # Not required since CLI engines (claude-cli, codex-cli) need no Anthropic key; the default engine, api,
+    # still refuses to start without one (test_no_key_at_all_is_said_on_the_issue).
+    assert action["inputs"]["anthropic-api-key"]["required"] is False
+    assert action["inputs"]["engine"]["default"] == "api"
     assert action["inputs"]["model"]["default"] == "claude-haiku-5-5" and action["inputs"]["max-usd"]["default"] == "0.50"
     steps = action["runs"]["steps"]
     [run] = [s for s in steps if s.get("id") == "run"]

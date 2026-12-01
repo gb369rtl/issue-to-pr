@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..attest import with_record
 from ..issue import Issue
 from .api import GitHubError
 from .text import pr_body, pr_title
@@ -300,11 +301,14 @@ def revise(run: ActionRun, trigger: Trigger) -> Result:
                     f"(it may have moved meanwhile): {str(exc)[:300]}\n\n{marker}")
             gh.comment(number, body)
             return Result("error", 1, run_id=outcome.result.run_id, reason="push refused", summary=body)
+        run.record = run.verdict_record(clone, outcome, base=base, head=commit, test_cmd=test_cmd,
+                                        install_cmd=install_cmd, python=python)
         new_body = pr_body(number=issue_number, issue_title=issue.title, outcome=outcome, model=run.spec,
                            max_attempts=inputs.attempts, lead=[run.verdict_line(outcome), f"Revision {n}: "
                            + ("after a CI failure." if trigger.kind == "ci" else f"asked by {trigger.by}.")],
                            extra=[run.cost_text(outcome)],
                            note="Opened by issue-to-pr and revised after review. A person reviews and merges.")
+        new_body = with_record(new_body, run.record)
         gh._call("PATCH", f"{gh.base}/pulls/{number}", json={"body": new_body})
         body = "\n\n".join(x for x in [
             f"issue-to-pr pushed revision {n} ({commit[:12]}): the runner verified the whole change again in a fresh "

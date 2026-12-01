@@ -33,6 +33,7 @@ from .agent.runner import Submission, Verdict
 from .checks import Check, run_check
 from .mcp_servers.testrunner import TestRunResult
 from .review import TestChange, edited_definitions, existing_test_files, merge
+from .flags import risky_lines
 from .rules import added_lines, check_patch, is_test_file, parse_patch, split_patch
 from .sandbox.docker import DockerSandbox
 
@@ -87,6 +88,12 @@ class ExternalVerifier:
         return self._judge(patch, repro)
 
     def _judge(self, patch: str, repro: str) -> Verdict:
+        verdict = self._judge_tests(patch, repro)
+        # Review flags (flags.py): shown to the reviewer, never a reason to refuse.
+        verdict.details["flags"] = risky_lines(patch)
+        return verdict
+
+    def _judge_tests(self, patch: str, repro: str) -> Verdict:
         if not patch.strip():
             return Verdict(False, "No change was made.", {"stage": "diff"})
         violations = check_patch(patch, self.max_changed_lines)

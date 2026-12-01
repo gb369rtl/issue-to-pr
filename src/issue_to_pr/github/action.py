@@ -51,6 +51,7 @@ from ..attest import record as attest_record
 from ..engines import ENGINES, CliEngine, EngineConfig, EngineError
 from ..engines.errors import not_installed
 from ..errors import friendly_error, root_cause
+from ..flags import describe as describe_flags
 from ..orchestrate import Outcome, solve_issue
 from ..ledger import CommentLedger, Entry, Guard, Ledger, marker, month_start
 from ..readiness import DEFAULT_MINIMUM, Readiness, assess, forced, not_ready_comment
@@ -1096,6 +1097,9 @@ class ActionRun:
                        "one. Please review it before merging."), ""]
         if review:
             lines += [f"It needs a careful review before merging. {describe(review)}", ""]
+        flags = (outcome.checks[-1].get("flags") or []) if outcome.checks else []
+        if flags:
+            lines += [f"Review flags: {describe_flags(flags)}; they are listed at the top of the pull request.", ""]
         lines += [self._cost_line(outcome).replace("**", "")]
         if self.ctx.run_url:
             lines += ["", self._workflow_line()]

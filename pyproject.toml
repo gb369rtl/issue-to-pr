@@ -25,6 +25,7 @@ dependencies = [
 
 [project.scripts]
 issue-to-pr = "issue_to_pr.cli:main"
+issue-to-pr-mcp = "issue_to_pr.mcp_server:main"
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]

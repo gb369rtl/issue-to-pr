@@ -1,0 +1,13 @@
+{
+  "name": "issue-to-pr",
+  "displayName": "issue-to-pr",
+  "version": "0.1.0",
+  "description": "Check whether an issue is ready for an agent, and verify your branch's fix with issue-to-pr's independent verdict: the reproducing test fails without the change and passes with it, and the suite is no worse, in a fresh sandbox. No model is called by its tools.",
+  "author": {
+    "name": "Geetam",
+    "url": "https://github.com/gb369rtl"
+  },
+  "homepage": "https://gb369rtl.github.io/issue-to-pr/",
+  "repository": "https://github.com/gb369rtl/issue-to-pr",
+  "keywords": ["testing", "pytest", "verification", "github-issues", "mcp"]
+}

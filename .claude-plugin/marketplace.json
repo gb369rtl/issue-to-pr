@@ -1,0 +1,15 @@
+{
+  "name": "issue-to-pr",
+  "owner": {
+    "name": "Geetam",
+    "url": "https://github.com/gb369rtl"
+  },
+  "description": "issue-to-pr's tools for your own coding agent: an agent-readiness check for issues and an independent, re-runnable test verdict for your branch.",
+  "plugins": [
+    {
+      "name": "issue-to-pr",
+      "source": "./plugin",
+      "description": "triage_issue, verify_branch and verify_pull_request over MCP, and a skill that uses them: reproduce first, fix, verify in a fresh sandbox."
+    }
+  ]
+}

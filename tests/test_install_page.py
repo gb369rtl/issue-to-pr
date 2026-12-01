@@ -204,4 +204,6 @@ def test_the_your_own_ai_tool_section_shows_each_engine_with_its_exact_workflow(
     text = html.unescape(re.sub(r"<[^>]+>", "", section))
     assert "claude setup-token" in text and "Do not use this workflow for public or open-source repositories" in text
     assert "--engine claude-cli" in text and "--engine codex-cli" in text
+    assert "uv run issue-to-pr watch OWNER/REPO --engine claude-cli" in text
+    assert "issue-to-pr run https://github.com/OWNER/REPO/issues/7" in text
     assert "never reads a CLI's login or credential files" in text

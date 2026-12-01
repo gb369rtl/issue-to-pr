@@ -112,7 +112,7 @@
     {% endfor %}
   </div>
   <h3 id="h-local">On your own machine</h3>
-  <p class="hint">With your own sign-in (a Claude plan, or ChatGPT for Codex, which is for local runs only), from a clone of the repository and with Docker for the sandbox:</p>
+  <p class="hint">With your own sign-in (a Claude plan, or ChatGPT for Codex, which is for local runs only), from a clone of the repository and with Docker for the sandbox. The watcher polls for issues carrying the label, runs them one at a time, opens the pull requests and comments with your GitHub token or <code>gh</code> sign-in, and keeps a small state file so a restart never runs a label twice:</p>
   <pre class="md-source run-yourself" tabindex="0">{{ local_commands }}</pre>
   <p class="hint">An API key in your shell (<code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code>) is what the CLI bills when it is set; the run says so first, and <code>--billing plan</code> takes it away for that run. issue-to-pr never reads a CLI's login or credential files. <a href="{{ links.engines }}">How the engines work, and the vendors' rules</a>.</p>
 </section>

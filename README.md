@@ -229,6 +229,36 @@ uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine code
 - OpenAI: "The right way to authenticate automation is with an API key"; for a ChatGPT sign-in in CI, "Do not use this workflow for public or open-source repositories", and "Treat `~/.codex/auth.json` like a password" ([Maintain Codex account auth in CI/CD](https://learn.chatgpt.com/docs/auth/ci-cd-auth)). So `codex-cli` in the Action needs `openai-api-key`; a ChatGPT sign-in is used only by `issue-to-pr run` (and `watch`) on your own machine, and issue-to-pr never reads `auth.json`.
 - Google: Gemini CLI's terms call using its sign-in "through third-party software" a violation, and accounts were suspended for it in 2026 ([Gemini CLI terms](https://geminicli.com/docs/resources/tos-privacy/)), so there is no Gemini or Antigravity engine; the Gemini API key works with the `api` engine from the command line.
 
+## Local mode: watch a repository from your own machine
+
+`issue-to-pr watch OWNER/REPO` runs on your laptop or your own server, with your own installed CLI and sign-in. It polls the repository for open issues carrying the label, oldest label first, and runs them **one at a time**, exactly as the GitHub Action does (the same code): the issue read as it was when it was labelled, the Docker sandbox with no network, the verdict in a fresh container, a branch `issue-to-pr/issue-N`, a draft pull request or a comment saying why not, a comment when each run starts, and the label removed. People build this by hand again and again (scale, baton, brrr, gh-worker, QuadWork, OpenAg; "Optio", 88 points on [Hacker News](https://hn.svelte.dev/item/47520220)), and none of those checks the result independently; OpenAI itself recommends a self-hosted runner for plan-based automation ([OpenAI](https://learn.chatgpt.com/docs/auth/ci-cd-auth)).
+
+```
+uv run issue-to-pr watch OWNER/REPO --engine claude-cli          # your Claude plan, or whatever claude is signed in with
+uv run issue-to-pr watch OWNER/REPO --engine codex-cli --billing plan
+uv run issue-to-pr watch OWNER/REPO                              # engine api, with ANTHROPIC_API_KEY
+uv run issue-to-pr run https://github.com/OWNER/REPO/issues/7 --engine claude-cli   # one issue, now
+```
+
+- **GitHub access**: `GITHUB_TOKEN`, `GH_TOKEN`, or your `gh` sign-in (`gh auth token`), held in memory only and taken out of the process environment so nothing the run starts inherits it. It needs to read issues, push a branch, open pull requests and comment.
+- **Before it starts** it prints which way runs bill (the same sentence as above), and refuses to start if the CLI is not signed in, or if a run could not bill anything.
+- **Once per label**: a small state file (`~/.local/state/issue-to-pr/OWNER__REPO.json`, or `--state`) records each label event it has handled, by GitHub's event id, before the run starts. A restart never runs the same label twice; a run cut off by a crash or a sleeping laptop is reported on its issue as not finished and its label removed, so adding the label again starts a new run. A lock file keeps a second watcher off the same repository.
+- **Ctrl-C** stops the current run at its next step (the CLI gets SIGINT, the sandbox is removed, the issue is told), and a second Ctrl-C quits at once. While it waits between polls, Ctrl-C ends it straight away.
+- Each run's trajectory, patch and summary are kept beside the state file, in `OWNER__REPO/issue-N/`.
+- `run <issue URL>` runs that one issue now, without a label, and leaves the labels alone.
+- A label added by a bot does not start a run. The issue's title and body are read when the watcher picks it up (within one poll of the label); the author's comments after the label are left out, as in the Action.
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--engine`, `--billing`, `--cli-path`, `--cli-model` | `api`, `auto` | as in [Use it with your own AI tool](#use-it-with-your-own-ai-tool) |
+| `--label` | `issue-to-pr` | the label that starts a run |
+| `--model`, `--effort`, `--max-usd`, `--attempts`, `--max-minutes` | as the Action | the same limits as the Action's inputs |
+| `--test-cmd`, `--install-cmd`, `--python-version` | found | as the Action's inputs |
+| `--interval` | `60` | seconds between polls |
+| `--once` | off | poll once, run what is labelled, and exit (for cron) |
+| `--state` | `~/.local/state/issue-to-pr/OWNER__REPO.json` | the state file |
+| `--no-draft` | off | open ordinary pull requests |
+
 ## Quick start
 
 With Docker, no key and nothing else installed:
@@ -482,6 +512,8 @@ The GitHub Action is tested end to end through its real entry point, run as a se
 
 The CLI engines are tested with fake `claude` and `codex` binaries (`tests/fake_cli.py`) that print the event formats the vendors document and are real MCP clients, so their tool calls go through the gateway, the hub and the sandbox's servers as the real CLIs' would; the real CLIs never run in tests, and a guard puts stand-ins that refuse to run first on `PATH` (`tests/conftest.py`). `tests/test_engines.py` shows the locked-down command (built-in tools off, only issue-to-pr's tools allowed, no repository settings or hooks), the same verdict and patch from the API engine and both CLIs on the demo issue, a built-in tool use stopping the run as blocked, a hang stopped by the time limit, the billing sentence for each case (an API key beside a plan, the user's own setup token, Codex in CI without a key), rate limits told apart from bad logins, and no credential in any file the run wrote. `tests/test_action_engines.py` runs the Action with each engine on the local sandbox, a fake GitHub and a local remote, and runs the CLI install step with a fake `npm`.
 
+The watcher's tests (`tests/test_watch.py`) poll a fake repository with several issues: each labelled issue runs once, oldest label first, and a restart runs nothing again while a new label does; the issue author's comments after the label are left out; a bot's label is recorded and never run; a run cut off by a crash is reported on its issue and not repeated; Ctrl-C stops the current run and starts no other; a second watcher on the same state is refused; the real `watch` command, as a process against the fake GitHub over HTTP, exits cleanly on SIGINT; and the fake `claude` drives a run end to end that pushes a verified fix, with the shell's API key kept from the CLI on `--billing plan`.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -522,6 +554,7 @@ src/issue_to_pr/
   viewer/        the web app: New run form and run queue (service.py), routes (app.py), the change
                  sheet (sheet.py), pull-request drafts (drafts.py), templates, Blueline theme and fonts,
                  and the static replay of recorded runs (replay.py)
+  github/watch.py  local mode: the watcher, its state file and lock, Ctrl-C, and `run <issue URL>`
   engines/       the CLI engines: the user's own claude or codex, headless, with only issue-to-pr's tools
                  (runner.py: the hub and the stream watch; gateway.py: the MCP server the CLI starts;
                  claude.py, codex.py: the locked-down commands; billing.py: which way a run bills)
@@ -565,6 +598,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | A cost ceiling set per repository | In the Action, a cap per run (default $0.50) that the run stops before passing: the spend so far plus the last call's cost | The money is the user's, and a cap checked only after spending can pass it by a whole call. |
 | Claude Opus 5.5 by default | The Action defaults to Claude Haiku 5.5 at high effort; Sonnet 5.5 and Opus 5.5 are a choice in the workflow | The person trying it pays, and Haiku 5.5 costs a fortieth of Opus 5.5 per token. |
 | One model, called from the runner | Also the user's own coding CLI as the engine (`claude-cli`, `codex-cli`), run unmodified and headless with its built-in tools off and only issue-to-pr's tools, through a gateway MCP server that relays to the runner | People already pay for these tools and ask to use them ([claude-code-action#4](https://github.com/anthropics/claude-code-action/issues/4)). The sandbox, the verdict and the record stay with the runner, so the engine cannot weaken them. |
+| A webhook server, or the Action, starts runs | Also `issue-to-pr watch` on the user's own machine: polls labelled issues, one run at a time, with a state file so a restart never runs a label twice | The user's own installed CLI and sign-in live on their machine, and a ChatGPT sign-in is only for local runs. |
 | — | A GitHub Pages site: its front door is the live install page for the GitHub Action, and behind it static replay pages of recorded runs, built from `replay/data/` by the viewer's own templates | No server of ours runs the agent for strangers: the build server is temporary and the project runs code. The live form is the Action, on the visitor's own runner and key; the replays show real runs with nothing to keep running. |
 
 ## Status

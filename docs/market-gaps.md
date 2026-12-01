@@ -43,3 +43,26 @@ to be "offering … rate limits for their products" is not settled by its text; 
 unmodified binary for its own user with that user's own credential and never handles a login. For
 `codex-cli` on an API key the dollar cap is checked only after the CLI's turn (Codex has no budget
 flag); the time and tool-call limits still apply.
+
+## 2. Run it on my laptop or my own server, against my repository
+
+**Evidence.** Dozens of hobby daemons poll issues and drive a local `claude` or `codex` (scale, baton,
+brrr, gh-worker, QuadWork, OpenAg; search excerpts in the research notes). "Optio" reached 88 points
+on [Hacker News](https://hn.svelte.dev/item/47520220), where commenters said Kubernetes as a
+requirement "is a non-starter", "this uses up lots of tokens on retries", and "LLMs literally disable
+or remove tests in order to pass". OpenAI recommends "a self-hosted GitHub Actions runner with a
+persistent `CODEX_HOME`" for plan-based automation ([OpenAI](https://learn.chatgpt.com/docs/auth/ci-cd-auth)).
+The vendors' self-hosted modes are tied to their own billing or enterprise plans, and none checks
+the result independently.
+
+**What issue-to-pr does now.** `issue-to-pr watch OWNER/REPO` and `issue-to-pr run <issue URL>`:
+the Action's own code on your machine, with your own CLI and sign-in and your `gh` sign-in, one run
+at a time, a state file so a restart never runs a label twice, a lock against a second watcher, and
+Ctrl-C that stops a run at its next step and tells the issue. No Kubernetes; the test-tampering
+rules and the independent verdict are the same as in the Action. README:
+[Local mode](../README.md#local-mode-watch-a-repository-from-your-own-machine). Proof:
+[tests/test_watch.py](../tests/test_watch.py).
+
+**Still open.** Polling, not webhooks (a label waits up to one interval). The issue's body is read
+when the watcher picks it up, so an edit made between the label and the next poll is used; the
+Action reads it from the label event itself. GitHub only; no Linear or GitLab source.

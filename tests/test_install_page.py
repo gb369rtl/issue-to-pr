@@ -207,6 +207,8 @@ def test_the_your_own_ai_tool_section_shows_each_engine_with_its_exact_workflow(
     assert "uv run issue-to-pr watch OWNER/REPO --engine claude-cli" in text
     assert "issue-to-pr run https://github.com/OWNER/REPO/issues/7" in text
     assert "never reads a CLI's login or credential files" in text
+    assert "/plugin marketplace add gb369rtl/issue-to-pr" in text and "/plugin install issue-to-pr@issue-to-pr" in text
+    assert "uvx --from git+https://github.com/gb369rtl/issue-to-pr issue-to-pr-mcp" in text
 
 
 def readme_anchors() -> set[str]:

@@ -38,6 +38,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -49,6 +50,7 @@ from ..engines import ENGINES, CliEngine, EngineConfig, EngineError
 from ..engines.errors import not_installed
 from ..errors import friendly_error, root_cause
 from ..orchestrate import Outcome, solve_issue
+from ..ledger import CommentLedger, Entry, Guard, Ledger, marker, month_start
 from ..readiness import DEFAULT_MINIMUM, Readiness, assess, forced, not_ready_comment
 from ..review import describe
 from ..sandbox.docker import docker_status
@@ -138,6 +140,8 @@ class Inputs:
     draft: bool = True
     engine: str = "api"
     readiness_min_score: int = DEFAULT_MINIMUM
+    max_usd_month: float | None = None  # API billing: the monthly cap; None: none
+    max_runs_day: int = 10  # plan billing: runs a day; 0: no cap
 
     @property
     def model_name(self) -> str:
@@ -199,8 +203,12 @@ def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
         problems.append(f"the `python-version` input is `{python_version}`; give a version such as 3.13")
     draft = get("ITP_DRAFT", "true").lower() not in ("false", "no", "0")
     readiness = int(number("ITP_READINESS_MIN_SCORE", str(DEFAULT_MINIMUM), 0, 100, "readiness-min-score"))
+    month = get("ITP_MAX_USD_PER_MONTH", "")
+    max_usd_month = number("ITP_MAX_USD_PER_MONTH", "1", 0.01, 100_000, "max-usd-per-month") if month else None
+    max_runs_day = int(number("ITP_MAX_RUNS_PER_DAY", "10", 0, 1000, "max-runs-per-day"))
     return Inputs(label, model, effort, max_usd, attempts, max_minutes, test_command, install_command,
-                  python_version, draft, engine if engine in ENGINES else "api", readiness), problems
+                  python_version, draft, engine if engine in ENGINES else "api", readiness, max_usd_month,
+                  max_runs_day), problems
 
 
 @dataclass(frozen=True)
@@ -468,13 +476,33 @@ class LocalEngine:
 
 @dataclass
 class Result:
-    status: str  # ignored | not_started | not_ready | skipped | pull_request | branch_pushed | commented | error
+    # ignored | not_started | not_ready | capped | skipped | pull_request | branch_pushed | commented | error
+    status: str
     exit_code: int = 0
     url: str = ""
     run_id: str = ""
     cost_usd: float | None = None
     reason: str = ""
     summary: str = ""
+    kind: str = ""  # for an error: auth | rate_limit | usage_limit | billing | overloaded | ... (the watcher backs off)
+
+
+def failure_kind(exc: BaseException) -> str:
+    """What kind of failure stopped the run, for the watcher's back-off; "" when it is none of the known kinds."""
+    import anthropic
+
+    cause = root_cause(exc)
+    if isinstance(cause, EngineError):
+        return cause.kind
+    if isinstance(cause, anthropic.RateLimitError):
+        return "rate_limit"
+    if isinstance(cause, anthropic.AuthenticationError):
+        return "auth"
+    if isinstance(cause, anthropic.OverloadedError) or getattr(cause, "status_code", None) == 529:
+        return "overloaded"
+    if isinstance(cause, anthropic.BadRequestError) and "credit balance" in _api_message(cause).lower():
+        return "billing"
+    return ""
 
 
 def _money(value: float | None) -> str:
@@ -507,6 +535,7 @@ class ActionRun:
         commands: bool = True,
         labelled: bool = True,
         local_engine: LocalEngine | None = None,
+        ledger: Ledger | None = None,
     ) -> None:
         self.ctx, self.inputs, self.secrets = ctx, inputs, secrets
         self.problems = list(problems or [])
@@ -527,6 +556,9 @@ class ActionRun:
         self.local_engine = local_engine
         self.readiness: Readiness | None = None
         self.forced_by: str | None = None
+        self.ledger = ledger  # None: in the Action, the markers in this repository's own comments
+        self.run_cap = inputs.max_usd
+        self.guard_summary = ""
         self.gh: GitHub | None = None
         self.store: RunStore | None = None
         self.run_id = ""
@@ -593,7 +625,7 @@ class ActionRun:
     # -- the run
 
     def run(self) -> Result:
-        self.log.line(f"issue-to-pr {__version__}, the GitHub Action")
+        self.log.line(f"issue-to-pr {__version__}, " + (f"run by {self.origin}" if self.origin else "the GitHub Action"))
         # From here on text from the event (a label's name, the issue), the model's words and tool output can
         # reach the log, so workflow commands stay off until this module's own annotations at the end.
         self.log.pause_commands()
@@ -613,7 +645,7 @@ class ActionRun:
         except Exception as exc:  # noqa: BLE001 - the issue is told, whatever went wrong
             sentence = self.describe(exc)
             self.log.line(f"stopped on an error: {sentence}")
-            result = self._stopped_on_error(sentence)
+            result = self._stopped_on_error(sentence, failure_kind(exc))
         finally:
             try:
                 if self.labelled:
@@ -621,11 +653,16 @@ class ActionRun:
             except Exception as exc:  # noqa: BLE001 - nothing else to do about it
                 self.log.line(f"could not remove the label: {type(exc).__name__}")
             self._write_artifact(result)
+            if self.run_id and self.ledger is not None:
+                try:
+                    self.ledger.record(self._entry(result.cost_usd if result.cost_usd is not None else self.spent))
+                except OSError as exc:
+                    self.log.line(f"could not record the run in the ledger: {exc}")
             client.close()
         result.run_id = result.run_id or self.run_id
         return result
 
-    def _stopped_on_error(self, sentence: str) -> Result:
+    def _stopped_on_error(self, sentence: str, kind: str = "") -> Result:
         run = self.store.run(self.run_id) if self.store and self.run_id else None
         # The run's own total when it got that far, else what the model calls reported as they happened.
         stored = run.get("cost_usd") if run else None
@@ -638,12 +675,14 @@ class ActionRun:
         if self.ctx.run_url:
             lines += [self._workflow_line(), ""]
         lines.append(" ".join(x for x in ("No pull request was opened.", self._label_removed()) if x))
+        if run is not None:
+            lines += ["", marker(self._entry(cost))]
         body = "\n".join(lines)
         try:
             self.comment(body)
         except Exception as exc:  # noqa: BLE001 - the log still says what happened
             self.log.line(f"could not comment on the issue: {type(exc).__name__}")
-        return Result("error", 1, run_id=self.run_id, cost_usd=cost, reason=sentence, summary=body)
+        return Result("error", 1, run_id=self.run_id, cost_usd=cost, reason=sentence, summary=body, kind=kind)
 
     def _run(self) -> Result:
         assert self.gh is not None
@@ -677,6 +716,9 @@ class ActionRun:
             self.log.line("not started: " + "; and ".join(b.sentence for b in found))
             return Result("skipped", 0, reason="; ".join(b.sentence for b in found), summary=body)
 
+        capped = self._guard()
+        if capped is not None:
+            return capped
         client = None
         if self.engine is None or (self.engine.billing is not None and self.engine.config.name == "claude-cli"
                                    and self.engine.billing.route == "api"):
@@ -719,7 +761,7 @@ class ActionRun:
             if self.readiness is not None:
                 self.store.merge_result(self.run_id, {"readiness": self.readiness.to_json(), "forced": self.forced_by})
             self.comment(self._start_text(test_cmd, test_how, python))
-            budget = Budget(max_usd=inputs.max_usd, max_seconds=inputs.max_minutes * 60,
+            budget = Budget(max_usd=self.run_cap, max_seconds=inputs.max_minutes * 60,
                             max_attempts=inputs.attempts, stop_before_cap=True)
             if self.engine is None:
                 self.log.line(f"Model {inputs.model}, effort {inputs.effort}; cap ${inputs.max_usd:.2f}; "
@@ -739,12 +781,55 @@ class ActionRun:
             except Exception as exc:  # noqa: BLE001 - said on the issue as a sentence
                 sentence = self.describe(exc)
                 self.log.line(f"stopped on an error: {sentence}")
-                return self._stopped_on_error(sentence)
+                return self._stopped_on_error(sentence, failure_kind(exc))
             self.patch = outcome.patch
             facts = {"test_cmd": test_cmd, "test_how": test_how}
             if outcome.ready_for_pr:
                 return self._publish(clone, outcome, issue.title, default_branch, git_env, facts)
             return self._report_failure(outcome, facts)
+
+    # -- before anything is spent: the month's dollars, the day's plan runs
+
+    @property
+    def _billing_kind(self) -> str:
+        return "plan" if self._plan else "api"
+
+    def _entry(self, cost: float | None) -> Entry:
+        kind = self._billing_kind
+        return Entry(at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), repository=self.ctx.repository,
+                     issue=self.issue_number, engine=self.inputs.engine, billing=kind,
+                     usd=round(cost, 6) if kind == "api" and cost is not None else None)
+
+    def _guard(self) -> Result | None:
+        """Stop before the key check, the clone or any model call when this month's dollars or today's plan runs are
+        used up; otherwise lower this run's cap to what is left of the month."""
+        i, kind = self.inputs, self._billing_kind
+        if not ((kind == "api" and i.max_usd_month is not None) or (kind == "plan" and i.max_runs_day)):
+            return None
+        local = bool(self.origin)
+        guard = Guard(i.max_usd_month, i.max_runs_day,
+                      month_setting="--max-usd-per-month" if local else "max-usd-per-month",
+                      day_setting="--max-runs-per-day" if local else "max-runs-per-day")
+        now = datetime.now(UTC)
+        assert self.gh is not None
+        ledger = self.ledger or CommentLedger(self.gh, BOT_LOGIN)
+        try:
+            entries = ledger.entries(month_start(now))
+        except Exception as exc:  # noqa: BLE001 - a cap that cannot be checked does not let the run through
+            return self.not_started(f"it could not read this month's spend to check the cap ({type(exc).__name__}: "
+                                    f"{str(exc)[:160]}); it reads issue-to-pr's own comments in this repository")
+        decision = guard.check(entries, billing=kind, per_run_usd=i.max_usd, now=now)
+        if not decision.allowed:
+            body = "\n\n".join(x for x in (f"issue-to-pr did not start on this issue: {decision.why}.",
+                                            self._workflow_line(), self._label_removed()) if x)
+            self.comment(body)
+            self.log.line(f"not started: {decision.why}")
+            return Result("capped", 0, reason=decision.why, summary=body)
+        self.run_cap = decision.per_run_usd
+        self.guard_summary = decision.summary
+        if decision.summary:
+            self.log.line(f"Guard: {decision.summary}")
+        return None
 
     # -- before anything is spent: is the issue ready for an agent?
 
@@ -816,18 +901,21 @@ class ActionRun:
     def _start_text(self, test_cmd: str, test_how: str, python: str) -> str:
         i = self.inputs
         if self.engine is None:
+            month = f" ({self.guard_summary})" if self.guard_summary else ""
             how = [f"- Model: {i.model_name} (`{i.model}`), effort `{i.effort}`",
-                   f"- Cost cap: ${i.max_usd:.2f} on your Anthropic key; the run stops before a model call would pass it"]
+                   f"- Cost cap: ${self.run_cap:.2f} on your Anthropic key{month}; the run stops before a model call "
+                   "would pass it"]
         else:
             billing = self.engine.billing
             how = [f"- Engine: `{i.engine}`, the official CLI, run headless with only issue-to-pr's tools; model "
                    f"`{self._model}`",
                    f"- Billing: {billing.sentence if billing else 'not known'}"]
+            month = f" ({self.guard_summary})" if self.guard_summary else ""
             if billing is not None and billing.route == "api" and i.engine == "claude-cli":
-                how.append(f"- Cost cap: ${i.max_usd:.2f} on your Anthropic key")
+                how.append(f"- Cost cap: ${self.run_cap:.2f} on your Anthropic key{month}")
             elif self._plan:
                 how.append(f"- Limits: {i.attempts} attempts and {i.max_minutes:g} minutes; no dollar cap, since a plan "
-                           "is not billed per token")
+                           f"is not billed per token{month}")
         lines = [
             "issue-to-pr started on this issue.",
             "",
@@ -909,6 +997,7 @@ class ActionRun:
                 "",
                 self._cost_line(outcome).replace("**", ""),
                 *(["", self._workflow_line()] if self.ctx.run_url else []),
+                "", marker(self._entry(outcome.result.usage.cost_usd)),
             ])
             self.comment(text)
             self.log.line("The pull request was refused (403): " + (exc.message or ""))
@@ -929,6 +1018,7 @@ class ActionRun:
             lines += ["", self._workflow_line()]
         if self.labelled:
             lines += ["", self._label_removed()]
+        lines += ["", marker(self._entry(outcome.result.usage.cost_usd))]
         text = "\n".join(lines)
         self.comment(text)
         self.log.line(f"Pull request: {url}")
@@ -985,6 +1075,7 @@ class ActionRun:
         text = failure_comment(outcome=outcome, model=self._spec, label=self.label if self.labelled else None,
                                headline=f"issue-to-pr stopped without a pull request: {why}.",
                                extra=[line for x in extra for line in (x, "")][:-1])
+        text += "\n\n" + marker(self._entry(outcome.result.usage.cost_usd))
         self.comment(text)
         self.log.line(f"No pull request: {why}")
         exit_code = 1 if outcome.setup_error else 0
@@ -1035,11 +1126,12 @@ def main(environ: MutableMapping[str, str] | None = None, stream: TextIO | None 
     result = run.run()
     write_outputs(ctx, result, run.redact)
     level = {"pull_request": "notice", "commented": "warning", "skipped": "notice",
-             "not_ready": "notice"}.get(result.status, "error")
+             "not_ready": "notice", "capped": "notice"}.get(result.status, "error")
     if result.status != "ignored":
         what = {"pull_request": f"Opened {result.url}", "commented": f"No pull request: {result.reason}.",
                 "skipped": f"Not started: {result.reason}.",
-                "not_ready": f"Not started: {result.reason}."}.get(result.status, f"{result.status}: {result.reason}")
+                "not_ready": f"Not started: {result.reason}.",
+                "capped": f"Not started: {result.reason}."}.get(result.status, f"{result.status}: {result.reason}")
         run.log.annotate(level, what)
     return result.exit_code
 

@@ -31,6 +31,8 @@ class FakeGitHub:
     pull_errors: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
     headers: list[dict[str, str]] = field(default_factory=list)
     raw_bodies: list[bytes] = field(default_factory=list)
+    # GET /issues/comments (every issue's comments, for the cost ledger); None makes the listing fail.
+    repo_comments: list[dict[str, Any]] | None = field(default_factory=list)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -46,6 +48,12 @@ class FakeGitHub:
         if request.method == "GET" and path == base:
             return httpx.Response(200, json={"default_branch": "main", "clone_url": self.clone_url,
                                              "full_name": f"{self.owner}/{self.repo}"})
+        if request.method == "GET" and path == f"{base}/issues/comments":
+            if self.repo_comments is None:
+                return httpx.Response(500, json={"message": "fake GitHub: listing failed"})
+            per_page = int(request.url.params.get("per_page", 30))
+            page = int(request.url.params.get("page", 1))
+            return httpx.Response(200, json=self.repo_comments[(page - 1) * per_page: page * per_page])
         if request.method == "GET" and path == f"{base}/issues/{n}":
             return httpx.Response(200, json=self.issue)
         if request.method == "GET" and path == f"{base}/issues/{n}/comments":

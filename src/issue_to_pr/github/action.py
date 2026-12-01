@@ -424,9 +424,10 @@ def _command_data(text: str) -> str:
 class Log:
     """Lines for the Actions log, redacted, with workflow commands switched off while untrusted text may pass."""
 
-    def __init__(self, redact: Redactor, stream: TextIO | None = None) -> None:
+    def __init__(self, redact: Redactor, stream: TextIO | None = None, commands: bool = True) -> None:
         self.redact = redact
         self.stream = stream or sys.stdout
+        self.commands = commands  # False in a terminal (watch mode): no GitHub workflow commands at all
         self._token = pysecrets.token_hex(16)
         self._paused = False
 
@@ -434,7 +435,7 @@ class Log:
         print(self.redact(text), file=self.stream, flush=True)
 
     def pause_commands(self) -> None:
-        if not self._paused:
+        if self.commands and not self._paused:
             print(f"::stop-commands::{self._token}", file=self.stream, flush=True)
             self._paused = True
 
@@ -444,11 +445,22 @@ class Log:
             self._paused = False
 
     def annotate(self, level: str, text: str) -> None:
+        if not self.commands:
+            print(self.redact(text), file=self.stream, flush=True)
+            return
         self.resume_commands()
         print(f"::{level} title=issue-to-pr::{_command_data(self.redact(text))}", file=self.stream, flush=True)
 
 
 # ---------------------------------------------------------------- the run
+
+
+@dataclass(frozen=True)
+class LocalEngine:
+    """A CLI engine's settings in local mode, from the command line."""
+
+    billing: str = "auto"
+    binary: str | None = None
 
 
 @dataclass
@@ -487,6 +499,11 @@ class ActionRun:
         solve: Callable[..., Any] = solve_issue,
         stream: TextIO | None = None,
         make_engine: Callable[[EngineConfig], CliEngine] = CliEngine,
+        should_stop: Callable[[], bool] | None = None,
+        origin: str = "",
+        commands: bool = True,
+        labelled: bool = True,
+        local_engine: LocalEngine | None = None,
     ) -> None:
         self.ctx, self.inputs, self.secrets = ctx, inputs, secrets
         self.problems = list(problems or [])
@@ -498,7 +515,13 @@ class ActionRun:
         self.make_engine = make_engine
         self.engine: CliEngine | None = None
         self.redact = Redactor(*secrets.all)
-        self.log = Log(self.redact, stream)
+        self.log = Log(self.redact, stream, commands=commands)
+        # Local mode (`issue-to-pr watch`, `issue-to-pr run <issue URL>`): where the run is, Ctrl-C, whether a
+        # label started it, and the CLI engine's settings from the person's own shell rather than from inputs.
+        self.should_stop = should_stop
+        self.origin = origin
+        self.labelled = labelled
+        self.local_engine = local_engine
         self.gh: GitHub | None = None
         self.store: RunStore | None = None
         self.run_id = ""
@@ -523,7 +546,9 @@ class ActionRun:
         self.gh.comment(self.issue_number, body)
 
     def _workflow_line(self) -> str:
-        return f"Workflow run: {self.ctx.run_url}" if self.ctx.run_url else ""
+        if self.ctx.run_url:
+            return f"Workflow run: {self.ctx.run_url}"
+        return f"Run by {self.origin}." if self.origin else ""
 
     def describe(self, exc: BaseException) -> str:
         cause = root_cause(exc)
@@ -531,9 +556,12 @@ class ActionRun:
             return cause.sentence.rstrip(".")
         return anthropic_sentence(exc, self.inputs.model) or friendly_error(exc).rstrip(".")
 
+    def _label_removed(self, again: str = "") -> str:
+        return f"The `{self.label}` label has been removed{again}." if self.labelled else ""
+
     def not_started(self, why: str, exit_code: int = 1) -> Result:
         paragraphs = [f"issue-to-pr did not start on this issue: {why}.", self._workflow_line(),
-                      f"The `{self.label}` label has been removed; add it again once this is fixed."]
+                      self._label_removed("; add it again once this is fixed")]
         body = "\n\n".join(p for p in paragraphs if p)
         self.comment(body)
         self.log.line(f"not started: {why}")
@@ -583,7 +611,8 @@ class ActionRun:
             result = self._stopped_on_error(sentence)
         finally:
             try:
-                self.gh.remove_label(self.issue_number, self.label)
+                if self.labelled:
+                    self.gh.remove_label(self.issue_number, self.label)
             except Exception as exc:  # noqa: BLE001 - nothing else to do about it
                 self.log.line(f"could not remove the label: {type(exc).__name__}")
             self._write_artifact(result)
@@ -603,7 +632,7 @@ class ActionRun:
             lines += [f"Cost: {_money(cost)} (engine `{self.inputs.engine}`, model `{self._model}`).", ""]
         if self.ctx.run_url:
             lines += [self._workflow_line(), ""]
-        lines.append(f"No pull request was opened. The `{self.label}` label has been removed.")
+        lines.append(" ".join(x for x in ("No pull request was opened.", self._label_removed()) if x))
         body = "\n".join(lines)
         try:
             self.comment(body)
@@ -619,6 +648,9 @@ class ActionRun:
         if self.problems:
             return self.not_started("; ".join(self.problems))
         if inputs.engine == "api":
+            if not self.secrets.anthropic_key and self.origin:
+                return self.not_started("there is no Anthropic key: set ANTHROPIC_API_KEY where the watcher runs, or "
+                                        "choose `--engine claude-cli` or `--engine codex-cli` to use your own CLI")
             if not self.secrets.anthropic_key:
                 return self.not_started(
                     f"there is no Anthropic key. Add your key as the repository secret `{SECRET}` (Settings → Secrets "
@@ -635,7 +667,7 @@ class ActionRun:
         sender = (ctx.event.get("sender") or {}).get("login") or ""
         found = blockers(data, self.gh.timeline(number), ctx.repository, BOT_LOGIN, also_ok=(sender,))
         if found:
-            body = skip_comment(found, self.label)
+            body = skip_comment(found, self.label if self.labelled else None)
             self.comment(body)
             self.log.line("not started: " + "; and ".join(b.sentence for b in found))
             return Result("skipped", 0, reason="; ".join(b.sentence for b in found), summary=body)
@@ -690,6 +722,7 @@ class ActionRun:
                     repository=ctx.repository, budget=budget, test_cmd=test_cmd, install_cmd=install_cmd,
                     base_image=f"python:{python}-slim-trixie", effort=inputs.effort, on_event=self.on_event,
                     run_id=self.run_id, describe_error=self.describe,
+                    **({"should_stop": self.should_stop} if self.should_stop is not None else {}),
                 ))
             except Exception as exc:  # noqa: BLE001 - said on the issue as a sentence
                 sentence = self.describe(exc)
@@ -706,7 +739,11 @@ class ActionRun:
     def _prepare_engine(self) -> str | None:
         """Set up a CLI engine from the inputs; a sentence saying why it cannot run, or None."""
         i, s = self.inputs, self.secrets
-        if i.engine == "claude-cli":
+        if self.local_engine is not None:
+            # On the person's own machine: their own shell's keys and sign-in, decided by the CLI's own rules.
+            config = EngineConfig(i.engine, binary=self.local_engine.binary, model=i.cli_model,
+                                  billing=self.local_engine.billing, ci=False)
+        elif i.engine == "claude-cli":
             if s.claude_oauth_token:
                 config = EngineConfig("claude-cli", model=i.cli_model, billing="plan", oauth_token=s.claude_oauth_token,
                                       ci=True)
@@ -769,6 +806,8 @@ class ActionRun:
         ]
         if self.ctx.run_url:
             lines.append(f"- Workflow run: {self.ctx.run_url}")
+        elif self.origin:
+            lines.append(f"- Where: {self.origin}, one run at a time")
         lines += ["", (f"It opens a pull request from the branch `{BRANCH_PREFIX}{self.issue_number}` only if the fix "
                        "passes the runner's own check, and comments here either way.")]
         return "\n".join(lines)
@@ -854,7 +893,8 @@ class ActionRun:
         lines += [self._cost_line(outcome).replace("**", "")]
         if self.ctx.run_url:
             lines += ["", self._workflow_line()]
-        lines += ["", f"The `{self.label}` label has been removed."]
+        if self.labelled:
+            lines += ["", self._label_removed()]
         text = "\n".join(lines)
         self.comment(text)
         self.log.line(f"Pull request: {url}")
@@ -896,6 +936,8 @@ class ActionRun:
                   "the model stopped without submitting a fix")
         if r.status == "refused":
             return "the model declined the request"
+        if r.status == "stopped":
+            return "it was stopped on the maintainer's machine (Ctrl-C) before it finished"
         if r.status == "blocked":
             return ("the engine tried to act outside issue-to-pr's sandboxed tools, so the run was stopped and nothing "
                     "it did is used")
@@ -906,7 +948,7 @@ class ActionRun:
         extra = [self._tests_line(outcome, facts).replace("**", ""), self._cost_line(outcome).replace("**", "")]
         if self.ctx.run_url:
             extra.append(self._workflow_line())
-        text = failure_comment(outcome=outcome, model=self._spec, label=self.label,
+        text = failure_comment(outcome=outcome, model=self._spec, label=self.label if self.labelled else None,
                                headline=f"issue-to-pr stopped without a pull request: {why}.",
                                extra=[line for x in extra for line in (x, "")][:-1])
         self.comment(text)

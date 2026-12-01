@@ -441,9 +441,11 @@ ENGINE_CARDS = (
 )
 LOCAL_COMMANDS = """\
 git clone https://github.com/gb369rtl/issue-to-pr && cd issue-to-pr && uv sync
-# one issue, written in a file, on a repository on your machine
-uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine claude-cli
-uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine codex-cli"""
+# watch a repository: each issue you label runs, one at a time; Ctrl-C stops
+uv run issue-to-pr watch OWNER/REPO --engine claude-cli
+uv run issue-to-pr watch OWNER/REPO --engine codex-cli --billing plan
+# or one issue, now
+uv run issue-to-pr run https://github.com/OWNER/REPO/issues/7 --engine claude-cli"""
 
 
 def engine_cards() -> list[dict[str, Any]]:

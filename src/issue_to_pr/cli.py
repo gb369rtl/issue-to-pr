@@ -2,6 +2,8 @@
 
     issue-to-pr serve [--repos PATH ...]          # the UI: start runs, follow them, read the verdict
     issue-to-pr run --repo PATH --issue-file ISSUE.md [--model anthropic:claude-opus-5-5]
+    issue-to-pr run https://github.com/OWNER/REPO/issues/N [--engine claude-cli]   # one GitHub issue, now
+    issue-to-pr watch OWNER/REPO [--engine claude-cli]   # run labelled issues one at a time; Ctrl-C stops
     issue-to-pr replay build --out _site          # recorded runs as static pages, no server
     issue-to-pr workflow [--model claude-haiku-5-5] > .github/workflows/issue-to-pr.yml
     issue-to-pr action                            # the GitHub Action's entry point (action.yml runs it)
@@ -15,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from .agent.launch import LocalLauncher
@@ -60,10 +63,112 @@ def make_engine(args: argparse.Namespace):
     return CliEngine(EngineConfig(args.engine, binary=args.cli_path, model=args.cli_model or "", billing=args.billing))
 
 
+def _local_inputs(args: argparse.Namespace, model: str) -> dict[str, str]:
+    """The Action's inputs, from the command line's flags, for the same checks (github/action.read_inputs)."""
+    values = {"ITP_LABEL": args.label, "ITP_MODEL": model, "ITP_ENGINE": args.engine, "ITP_EFFORT": args.effort,
+              "ITP_MAX_USD": str(args.max_usd), "ITP_ATTEMPTS": str(args.attempts),
+              "ITP_MAX_MINUTES": str(args.max_minutes), "ITP_TEST_COMMAND": args.test_cmd or "",
+              "ITP_INSTALL_COMMAND": args.install_cmd or "", "ITP_PYTHON_VERSION": args.python_version or "",
+              "ITP_DRAFT": "false" if args.no_draft else "true"}
+    return values
+
+
+def _local_mode(args: argparse.Namespace, model: str):
+    """What `watch` and `run <issue URL>` share: the inputs, the credentials, and the engine's billing, said first."""
+    from .engines import CliEngine, EngineConfig
+    from .github.action import LocalEngine, Secrets, read_inputs, take_secrets
+    from .github.watch import github_token
+
+    inputs, problems = read_inputs(_local_inputs(args, model))
+    if problems:
+        raise SystemExit("issue-to-pr: " + "; ".join(problems))
+    snapshot = dict(os.environ)  # the shell's own environment, for the CLI engine's billing rules
+    token = github_token(snapshot)
+    secrets = take_secrets(os.environ)  # nothing this process starts inherits a key or a token
+    secrets = Secrets(secrets.anthropic_key, token)
+    local = LocalEngine(billing=args.billing, binary=args.cli_path)
+    if inputs.engine != "api":
+        engine = CliEngine(EngineConfig(inputs.engine, binary=args.cli_path, model=inputs.cli_model,
+                                        billing=args.billing), environ=snapshot)
+        billing = engine.prepare()
+        if billing.problem:
+            raise SystemExit(f"issue-to-pr: not started: {billing.problem}.")
+        print(f"Engine: {inputs.engine}. Billing: {billing.sentence}")
+    elif not secrets.anthropic_key:
+        raise SystemExit("issue-to-pr: the api engine needs ANTHROPIC_API_KEY; or choose --engine claude-cli or "
+                         "--engine codex-cli to use your own CLI")
+    else:
+        print(f"Engine: api, {inputs.model} on your ANTHROPIC_API_KEY, capped at ${inputs.max_usd:.2f} a run.")
+
+    def make_engine(config):
+        return CliEngine(config, environ=snapshot)
+
+    api_url = snapshot.get("GITHUB_API_URL") or "https://api.github.com"
+    anthropic_url = (snapshot.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
+    return inputs, secrets, local, make_engine, api_url, anthropic_url
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    from .github.action import ActionRun, Context
+    from .github.watch import Stop, WatchError, WatchOptions, Watcher, check_repository, hostname, state_path
+
+    try:
+        repository = check_repository(args.repository)
+        inputs, secrets, local, make_engine, api_url, anthropic_url = _local_mode(args, args.model)
+        state = args.state or state_path(repository, os.environ)
+        work = state.parent / state.stem
+        origin = f"`issue-to-pr watch` on {hostname()}"
+        stop = Stop(sys.stdout)
+
+        def make_run(event, should_stop):
+            ctx = Context(repository=repository, event_name="issues", event=event, api_url=api_url,
+                          server_url=args.server_url, run_url="", anthropic_url=anthropic_url,
+                          workdir=work / f"issue-{event['issue']['number']}")
+            return ActionRun(ctx, inputs, secrets, make_engine=make_engine, should_stop=should_stop, origin=origin,
+                             commands=False, local_engine=local)
+
+        options = WatchOptions(repository, inputs.label, interval=args.interval, once=args.once, state_file=state,
+                               api_url=api_url, server_url=args.server_url)
+        watcher = Watcher(options, token=secrets.github_token, make_run=make_run, environ=os.environ,
+                          out=sys.stdout, stop=stop)
+        return watcher.serve()
+    except WatchError as exc:
+        print(f"issue-to-pr watch: {exc}.", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("Quit.", file=sys.stderr)
+        return 130
+
+
+def cmd_run_url(args: argparse.Namespace) -> int:
+    from .github.watch import WatchError, parse_issue_url, run_issue_url
+
+    try:
+        repository, number, _ = parse_issue_url(args.issue_url)
+        model = args.model if args.model.startswith("anthropic:") or ":" not in args.model else "claude-haiku-5-5"
+        inputs, secrets, local, make_engine, api_url, anthropic_url = _local_mode(args, model)
+        work = Path(tempfile.mkdtemp(prefix="issue-to-pr-run-"))
+        print(f"Issue: {args.issue_url}\nWork folder (trajectory, patch): {work}")
+        result = run_issue_url(args.issue_url, inputs=inputs, secrets=secrets, workdir=work, out=sys.stdout,
+                               api_url=api_url, make_run_kwargs={"make_engine": make_engine, "local_engine": local})
+    except WatchError as exc:
+        print(f"issue-to-pr run: {exc}.", file=sys.stderr)
+        return 2
+    print(f"\n{result.status.replace('_', ' ')}" + (f": {result.url}" if result.url else
+                                                    (f": {result.reason}" if result.reason else "")))
+    return 0 if result.status in ("pull_request", "commented", "skipped") else 1
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .engines import EngineError
     from .sandbox.local import LocalSandbox
 
+    if args.issue_url:
+        return cmd_run_url(args)
+    if args.repo is None or args.issue_file is None:
+        print("issue-to-pr run: give an issue's URL, or --repo and --issue-file", file=sys.stderr)
+        return 2
+    args.install_cmd = args.install_cmd or "pip install --no-cache-dir -e ."
     repo = args.repo.resolve()
     issue = Issue.from_markdown(args.issue_file, number=args.issue_number)
     store = RunStore(args.db)
@@ -305,9 +410,12 @@ def add_engine_flags(parser: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="issue-to-pr", description="Turn an issue into a tested fix.")
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("run", help="run the agent on one issue in a local repository")
-    run.add_argument("--repo", type=Path, required=True, help="path to a git repository")
-    run.add_argument("--issue-file", type=Path, required=True, help="issue as a file: title on the first line")
+    run = sub.add_parser("run", help="run the agent on one issue: a GitHub issue's URL, or a local repository and a file")
+    run.add_argument("issue_url", nargs="?", default=None,
+                     help="a GitHub issue, https://github.com/OWNER/REPO/issues/N: runs it now and opens the pull "
+                          "request or comments, as the Action does, with your GitHub token or `gh` sign-in")
+    run.add_argument("--repo", type=Path, default=None, help="path to a git repository")
+    run.add_argument("--issue-file", type=Path, default=None, help="issue as a file: title on the first line")
     run.add_argument("--issue-number", type=int, default=0)
     run.add_argument("--model", default=default_spec(), help="provider:model, default from LLM_MODEL (engine api)")
     add_engine_flags(run)
@@ -319,7 +427,13 @@ def main(argv: list[str] | None = None) -> int:
         default="docker",
         help="docker: locked-down container, verdict computed outside it (default). local: no isolation, development only",
     )
-    run.add_argument("--install-cmd", default="pip install --no-cache-dir -e .", help="how to install the repository in the image")
+    run.add_argument("--install-cmd", default=None,
+                     help="how to install the repository in the image (default pip install -e .; for an issue URL, "
+                          "found from the repository)")
+    run.add_argument("--python-version", default="", help="issue URL: the sandbox's Python (default: found)")
+    run.add_argument("--label", default="issue-to-pr", help=argparse.SUPPRESS)
+    run.add_argument("--no-draft", action="store_true", help="issue URL: open an ordinary pull request, not a draft")
+    run.add_argument("--server-url", default="https://github.com", help=argparse.SUPPRESS)
     run.add_argument("--attempts", type=int, default=3)
     run.add_argument("--max-usd", type=float, default=5.0)
     run.add_argument("--max-minutes", type=float, default=20.0)
@@ -406,6 +520,27 @@ def main(argv: list[str] | None = None) -> int:
     rgrade.add_argument("--data", type=Path, default=Path("replay/data"))
     rgrade.set_defaults(func=cmd_replay_add_grade)
     from .github import workflow as wf
+
+    watch = sub.add_parser("watch", help="on your own machine: run issues labelled in OWNER/REPO one at a time")
+    watch.add_argument("repository", help="OWNER/REPO")
+    watch.add_argument("--label", default=wf.DEFAULT_LABEL, help="the label that starts a run")
+    watch.add_argument("--model", default=wf.DEFAULT_MODEL, help="engine api and claude-cli: " + " | ".join(wf.MODELS))
+    watch.add_argument("--effort", default=wf.DEFAULT_EFFORT, help=" | ".join(wf.EFFORTS))
+    watch.add_argument("--max-usd", type=float, default=float(wf.DEFAULT_MAX_USD),
+                       help="the cost cap for one run, on an API key")
+    watch.add_argument("--attempts", type=int, default=3)
+    watch.add_argument("--max-minutes", type=float, default=20.0)
+    watch.add_argument("--test-cmd", default="", help="how the tests run (default: found from the repository)")
+    watch.add_argument("--install-cmd", default="", help="how the sandbox installs it (default: found)")
+    watch.add_argument("--python-version", default="", help="the sandbox's Python (default: found)")
+    watch.add_argument("--no-draft", action="store_true", help="open ordinary pull requests, not drafts")
+    watch.add_argument("--interval", type=float, default=60.0, help="seconds between polls (default 60)")
+    watch.add_argument("--once", action="store_true", help="poll once, run what is labelled, then exit")
+    watch.add_argument("--state", type=Path, default=None,
+                       help="the state file (default ~/.local/state/issue-to-pr/OWNER__REPO.json)")
+    watch.add_argument("--server-url", default="https://github.com", help=argparse.SUPPRESS)
+    add_engine_flags(watch)
+    watch.set_defaults(func=cmd_watch)
 
     action = sub.add_parser("action", help="the GitHub Action's entry point: run on the labelled issue in $GITHUB_EVENT_PATH")
     action.set_defaults(func=cmd_action)

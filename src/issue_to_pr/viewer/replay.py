@@ -44,6 +44,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 
 from .. import __version__
 from ..bench.stats import wilson
@@ -340,8 +341,15 @@ class Page:
     context: dict[str, Any]
 
 
+def inline_code(text: str) -> Markup:
+    """`like this` in a sentence as <code>like this</code>; the rest of the text stays escaped."""
+    parts = escape(text).split("`")
+    return Markup("".join(f"<code>{part}</code>" if i % 2 else part for i, part in enumerate(parts)))
+
+
 def _environment(replays: list[Replay]) -> Environment:
     env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape())
+    env.filters["inline_code"] = inline_code
     env.globals.update(
         csrf="",
         version=__version__,
@@ -471,6 +479,7 @@ def front_door(project: str, replays: list[Replay], runs_measured: list[dict[str
         "links": {"prices": f"{project}/blob/main/src/issue_to_pr/llm/prices.json",
                   "engines": f"{project}#use-it-with-your-own-ai-tool",
                   "mcp": f"{project}#inside-your-own-coding-agent-mcp-server-and-claude-code-plugin",
+                  "local_model": f"{project}#a-model-you-run-yourself-local-and-compat-experimental",
                   "results": f"{project}/blob/main/RESULTS.md", "action": f"{project}/blob/main/action.yml"},
     })
 

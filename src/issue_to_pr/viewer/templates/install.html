@@ -98,7 +98,7 @@
     {% for e in engines %}
     <div class="engine" id="engine-{{ e.id }}">
       <h3>{{ e.title }} <code class="hint-inline">engine: {{ e.id }}</code></h3>
-      <p class="hint">{{ e.what }}</p>
+      <p class="hint">{{ e.what | inline_code }}</p>
       <div class="workflow-file">
         <div class="file-head">
           <span class="label">The workflow file</span>
@@ -106,8 +106,8 @@
         </div>
         <pre class="md-source workflow" tabindex="0" aria-label="The workflow file for {{ e.title }}">{{ e.workflow }}</pre>
       </div>
-      <p class="hint">{{ e.secret_step }}</p>
-      <p class="hint vendor-rule">{{ e.rule }} <a href="{{ e.rule_url }}">{{ e.rule_source }}</a></p>
+      <p class="hint">{{ e.secret_step | inline_code }}</p>
+      <p class="hint vendor-rule">{{ e.rule | inline_code }} <a href="{{ e.rule_url }}">{{ e.rule_source }}</a></p>
     </div>
     {% endfor %}
   </div>
@@ -115,6 +115,8 @@
   <p class="hint">Check an issue and your own branch the way issue-to-pr checks its own work, from Claude Code, Codex, Cursor or another MCP client: <code>triage_issue</code> (is it ready for an agent, and what is missing) and <code>verify_branch</code> (the reproducing test fails without your change and passes with it, the suite is no worse, in a fresh sandbox). Your agent does the reasoning on your own plan; these tools call no model. In Claude Code, as a plugin with a skill that uses them:</p>
   <pre class="md-source run-yourself" tabindex="0">{{ plugin_commands }}</pre>
   <p class="hint">In Codex, Cursor, Gemini or Antigravity CLI, the same server: <code>uvx --from git+https://github.com/gb369rtl/issue-to-pr issue-to-pr-mcp</code>. <a href="{{ links.mcp }}">The configuration for each</a>.</p>
+  <h3 id="h-local-model">A model you run yourself</h3>
+  <p class="hint">Ollama, LM Studio, llama.cpp or vLLM instead of a key: <code>uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --model local:qwen3:8b</code> on the command line, or the <strong>Local model</strong> choice in the web app when <code>LOCAL_LLM_BASE_URL</code> is set. There is no API cost, and the run says "local model, no API cost" wherever it would show a price. Experimental: small models are weakest at long multi-step coding, and a fix is accepted only when the runner's own check passes. <a href="{{ links.local_model }}">Setup and limits</a>.</p>
   <h3 id="h-local">On your own machine</h3>
   <p class="hint">With your own sign-in (a Claude plan, or ChatGPT for Codex, which is for local runs only), from a clone of the repository and with Docker for the sandbox. The watcher polls for issues carrying the label, runs them one at a time, opens the pull requests and comments with your GitHub token or <code>gh</code> sign-in, and keeps a small state file so a restart never runs a label twice:</p>
   <pre class="md-source run-yourself" tabindex="0">{{ local_commands }}</pre>

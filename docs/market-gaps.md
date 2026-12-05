@@ -170,6 +170,41 @@ network connections. README:
 [Inside your own coding agent](../README.md#inside-your-own-coding-agent-mcp-server-and-claude-code-plugin).
 Proof: [tests/test_mcp_server.py](../tests/test_mcp_server.py), [tests/test_flags.py](../tests/test_flags.py).
 
-**Still open.** `claude plugin validate` was not run (it would have run the `claude` binary on this
-build machine); the files are checked against the documented schema in the tests instead. The flags
-read added lines only, by pattern, not a full static security scan. No Streamable HTTP transport.
+**Still open.** `claude plugin validate .` passed on the marketplace manifest (2026-12-05, the one run
+allowed on this build machine); `claude plugin validate ./plugin`, for the plugin's own files, has not been
+run, and the files are checked against the documented schema in the tests meanwhile. The flags read added
+lines only, by pattern, not a full static security scan. No Streamable HTTP transport.
+
+## 8. A model you run yourself
+
+**Evidence.** Requests for local models are a steady stream apart from subscription reuse, driven by privacy
+and cost: "local LLMs via Ollama" has 82 reactions
+([paperclipai/paperclip#187](https://github.com/paperclipai/paperclip/issues/187)), and GitHub search finds
+1,802 issues titled "ollama" plus "support" since June 2025 (counts include bug reports; research notes,
+2026-12-01). Ollama, LM Studio, llama.cpp and vLLM all serve an OpenAI-compatible API
+([Ollama](https://docs.ollama.com/api/openai-compatibility)). The caution is just as clear: practitioners say a
+35B local model "gets into loops quite often, and surprisingly often gets the edit tool call wrong"
+([Ask HN, June 2026](https://news.ycombinator.com/item?id=48542100)), and Ollama's documentation says agents and
+coding tools "should be set to at least 64000 tokens" of context
+([Ollama](https://docs.ollama.com/context-length)). The research notes conclude that long multi-step coding, which
+is issue-to-pr's whole job, is where local models fit worst, so they should be labelled experimental.
+
+**What issue-to-pr does now.** `--model local:<name>` and `--model compat:<id>` on the command line, and a
+**Local model** (and **OpenAI-compatible endpoint**) choice in the web app when `LOCAL_LLM_BASE_URL`
+(`COMPAT_LLM_BASE_URL`) is set or `LLM_MODEL` names one. The address comes from the environment only; the form
+takes a model name. Before anything is built the run asks the server for its models and, if none answers or the
+model is missing, ends as an error with a plain sentence ("No local model server at ... Start one", "... has
+no model ... With Ollama, run `ollama pull ...`"). A run on a local model says **"local model, no API cost"**
+where a price would be (the run sheet, the register, the draft pull request, the command line), never "$0.00",
+and its running total stays "local" instead of turning into "mixed". The verdict is unchanged, so a weak model
+ends as a run that did not pass, not as a bad pull request. README:
+[A model you run yourself](../README.md#a-model-you-run-yourself-local-and-compat-experimental). Proof:
+[tests/test_local_model.py](../tests/test_local_model.py) (a real run on the bundled demo against a fake
+OpenAI-compatible server: offered only when asked for, only a model name taken from the form, a missing server
+or model said before a sandbox is built, the label on every page, the command line, no real key sent),
+[tests/test_llm_local.py](../tests/test_llm_local.py) (the provider itself).
+
+**Still open.** How often any local model passes the verdict on issue-to-pr's tasks has not been measured. Not in
+the GitHub Action or `watch`, which run Anthropic's API or a CLI engine. The server's context length is not
+checked (the notes suggest warning below about 64,000 tokens). Claude Code and Codex pointed at a local server
+through their own configuration (an unmodified `claude` with `ANTHROPIC_BASE_URL` set) was not built as an engine.

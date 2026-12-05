@@ -2,6 +2,21 @@
 
 Only measured numbers go in this file. Anything not yet measured says so, with the reason.
 
+## 2026-12-05: the market-gap round, tested with fakes
+
+Your own CLI as the engine, local mode, the agent-readiness check, the cost and plan-usage guard, revisions, the re-runnable verdict, the MCP server and Claude Code plugin, and a model you run yourself ([docs/market-gaps.md](docs/market-gaps.md) lists each gap with its evidence). Everything below is a property of the build, tested against fake CLIs, a fake GitHub and a fake model server on localhost. The real `claude` and `codex` never ran on this server, and no model was called.
+
+| What | Result |
+|---|---|
+| Test suite | 358 of 358 passed, including the Docker tests (`uv run pytest`, 2026-12-05, Python 3.15.2); 225 before this round |
+| `claude plugin validate .` | passed for the marketplace manifest (2026-12-05); `claude plugin validate ./plugin`, for the plugin's own files, has not been run |
+| The MCP server from the pushed repository (`uvx --from git+https://github.com/gb369rtl/issue-to-pr issue-to-pr-mcp`, over stdio) | started with no install step and listed `triage_issue`, `verify_branch` and `verify_pull_request` with their annotations; `triage_issue` answered on a one-file repository (2026-12-05) |
+| The CLI engines against the real `claude` and `codex` | not measured yet: only fake binaries printing the documented formats were used |
+| How long a watched run, a revision, `verify` or a run on a local model takes | not measured yet (shared machine) |
+| Whether the readiness score predicts merges | not measured yet: its weights are a judgement from the cited paper's findings, not fitted to anything |
+| How often a local model passes the runner's check | not measured yet: no model server is installed on this machine |
+| `watch`, revisions and the guard on real GitHub | not measured yet: they need a test repository |
+
 ## 2026-11-30: the GitHub Action, and one real run of it with Claude Haiku 5.5
 
 issue-to-pr now also runs as a GitHub Action in the user's own repository, with their own Anthropic key ([Use it on your repository](README.md#use-it-on-your-repository)). Everything below was measured on the Linux server described further down; nothing has run on GitHub's own runners yet.

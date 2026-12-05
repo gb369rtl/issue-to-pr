@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..costs import NO_API_COST
 from ..orchestrate import Outcome
 from ..review import describe
 
@@ -26,6 +27,8 @@ def quoted(text: str, limit: int = MODEL_TEXT_LIMIT) -> str:
 
 
 def _cost(outcome: Outcome) -> str:
+    if outcome.result.usage.billing == "local":
+        return NO_API_COST
     cost = outcome.result.usage.cost_usd
     if cost is None:
         return "not known (model missing from the price table)"

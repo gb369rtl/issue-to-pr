@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import os
 import subprocess
@@ -24,9 +25,10 @@ from pathlib import Path
 
 from .agent.launch import LocalLauncher
 from .agent.runner import Budget, run_issue
+from .costs import NO_API_COST
 from .orchestrate import solve_issue
 from .issue import Issue
-from .llm import default_spec, make_llm
+from .llm import check_endpoint, default_spec, make_llm, parse_spec
 from .store import RunStore
 
 DEFAULT_DB = Path("runs") / "runs.sqlite3"
@@ -36,10 +38,10 @@ def _git_head(repo: Path) -> str:
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def _print_event(kind: str, data: dict) -> None:
+def _print_event(kind: str, data: dict, *, free: bool = False) -> None:
     if kind == "model":
         cost = data.get("cost_usd")
-        cost_text = f"${cost:.4f}" if cost is not None else "cost unknown"
+        cost_text = "no API cost" if free else f"${cost:.4f}" if cost is not None else "cost unknown"
         print(f"  [{data['seq']:>3}] model   {data['summary']}  ({data['input_tokens']} in / {data['output_tokens']} out, {cost_text})")
     elif kind == "tool":
         flag = "!" if data.get("is_error") else " "
@@ -238,8 +240,18 @@ def cmd_run(args: argparse.Namespace) -> int:
             if sandbox is not None:
                 sandbox.remove()
         return _report(outcome.result, args.db, outcome.setup_error)
+    provider, model_name = parse_spec(args.model)
+    if provider == "local":
+        # One cheap request to the address in LOCAL_LLM_BASE_URL (default Ollama), before anything is built.
+        check = check_endpoint("local", model=model_name)
+        if not check.ok:
+            print(f"Not started: {check.message}", file=sys.stderr)
+            return 2
     llm = make_llm(args.model)
-    print(f"Issue #{issue.number}: {issue.title}\nModel: {llm.spec}\nSandbox: {args.sandbox}\n")
+    free = provider == "local"
+    on_event = functools.partial(_print_event, free=True) if free else _print_event
+    print(f"Issue #{issue.number}: {issue.title}\nModel: {llm.spec}" + (f" ({NO_API_COST})" if free else "")
+          + f"\nSandbox: {args.sandbox}\n")
     if args.sandbox == "docker":
         outcome = asyncio.run(
             solve_issue(
@@ -252,7 +264,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 test_cmd=args.test_cmd or "python -m pytest",
                 install_cmd=args.install_cmd,
                 effort=args.effort,
-                on_event=_print_event,
+                on_event=on_event,
             )
         )
         return _report(outcome.result, args.db, outcome.setup_error)
@@ -268,7 +280,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 base_commit=_git_head(repo),
                 budget=budget,
                 effort=args.effort,
-                on_event=_print_event,
+                on_event=on_event,
             )
         )
     return _report(result, args.db)
@@ -277,7 +289,9 @@ def cmd_run(args: argparse.Namespace) -> int:
 def _report(result, db: Path, setup_error: str = "") -> int:
     if setup_error:
         print("Setup failed before the agent started:\n" + setup_error[-1500:])
-    if result.usage.cost_usd is not None:
+    if result.usage.billing == "local":
+        cost = NO_API_COST
+    elif result.usage.cost_usd is not None:
         cost = f"${result.usage.cost_usd:.4f}"
     else:
         cost = "billed to your plan" if result.usage.cost_source == "plan" else "unknown"

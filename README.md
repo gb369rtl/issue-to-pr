@@ -171,6 +171,7 @@ The same run, driven by a coding CLI you already pay for instead of an API key: 
 | `api` (the default) | this program, calling Anthropic's API (or OpenAI, Gemini, OpenRouter from the command line) | your API key | Action, command line, web app |
 | `claude-cli` | the official `claude -p`, unmodified | your own token from `claude setup-token`, or your API key, or the sign-in on your machine | Action, command line |
 | `codex-cli` | the official `codex exec`, unmodified | your OpenAI API key; a ChatGPT sign-in on your machine only | Action (API key), command line |
+| `local:` or `compat:` model (not an engine setting: `--model local:<name>`) | this program, calling an OpenAI-compatible server you run: Ollama, LM Studio, llama.cpp, vLLM (`local:`), or a gateway such as LiteLLM (`compat:`) | none, only an address | command line, web app (experimental) |
 
 Whichever engine drives, issue-to-pr keeps everything else: the CLI's built-in tools are switched off and it acts only through issue-to-pr's tools (`read_issue`, the `repo`, `shell` and `tests` MCP servers inside the sandbox with no network, `submit`, `give_up`); the verdict is the same outside check in a fresh container; every tool call is recorded in the trajectory; and the run says which way it bills before it starts.
 
@@ -233,6 +234,26 @@ uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine code
 - Anthropic: "OAuth authentication is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra, Team, and Enterprise subscription plans"; "developers may not collect, store, or intermediate Claude.ai credentials or session tokens"; the rules do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription" ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)). issue-to-pr runs the unmodified binary for its own user, on that user's runner or machine, with that user's own credential; it never reads `~/.claude`, never stores or forwards a token, and no hosted service of ours ever runs on anyone's plan. Advertised plan limits "assume ordinary, individual usage", and automated review loops have led to bans ([#641](https://github.com/anthropics/claude-code-action/issues/641)); keep plan runs to your own issues.
 - OpenAI: "The right way to authenticate automation is with an API key"; for a ChatGPT sign-in in CI, "Do not use this workflow for public or open-source repositories", and "Treat `~/.codex/auth.json` like a password" ([Maintain Codex account auth in CI/CD](https://learn.chatgpt.com/docs/auth/ci-cd-auth)). So `codex-cli` in the Action needs `openai-api-key`; a ChatGPT sign-in is used only by `issue-to-pr run` (and `watch`) on your own machine, and issue-to-pr never reads `auth.json`.
 - Google: Gemini CLI's terms call using its sign-in "through third-party software" a violation, and accounts were suspended for it in 2026 ([Gemini CLI terms](https://geminicli.com/docs/resources/tos-privacy/)), so there is no Gemini or Antigravity engine; the Gemini API key works with the `api` engine from the command line.
+
+### A model you run yourself (`local:` and `compat:`, experimental)
+
+Instead of a key, point a run at a model server on your own machine or network. Nothing leaves it for a `local:` model, and there is no API bill: wherever a run would show a price, issue-to-pr says **"local model, no API cost"**, never "$0.00", which would read as a measured price. People ask for this steadily (for example [paperclipai/paperclip#187](https://github.com/paperclipai/paperclip/issues/187), "local LLMs via Ollama", 82 reactions), driven by privacy and cost.
+
+| Variable | What it does |
+|---|---|
+| `LOCAL_LLM_BASE_URL` | The OpenAI-compatible base URL of your server, usually ending in `/v1`. Default for `local:` is Ollama's, `http://localhost:11434/v1` |
+| `LOCAL_LLM_API_KEY` | Only if your server wants a key; otherwise a placeholder is sent. Your `OPENAI_API_KEY` is never sent to a local server |
+| `COMPAT_LLM_BASE_URL`, `COMPAT_LLM_API_KEY` | The same for `compat:`, any other OpenAI-compatible endpoint (a LiteLLM gateway, say). There is no default address, and its cost is not guessed: a model not in `prices.json` reports "cost not known" |
+
+```
+ollama pull qwen3:8b            # or start LM Studio, llama.cpp or vLLM
+uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --model local:qwen3:8b
+```
+
+- **Command line.** Before anything is built, `run` asks the server for its model list (`GET /models`, one try, three seconds) and stops with a plain sentence if no server answers, or it does not have the model: "No local model server at http://localhost:11434/v1. Start one (with Ollama: `ollama serve`) …", "… has no model 'qwen3:8b' … With Ollama, run `ollama pull qwen3:8b`". The run prints `Model: local:qwen3:8b (local model, no API cost)`, and its last line says `cost: local model, no API cost`.
+- **Web app.** The New run form offers **Local model** when `LOCAL_LLM_BASE_URL` is set or `LLM_MODEL` names a `local:` model (and **OpenAI-compatible endpoint** when `COMPAT_LLM_BASE_URL` is set). You type a model name; the form takes nothing else about the server: the address comes from the environment, never from the browser, and what you type is only ever the model field of the request (characters a model name never has are refused). The same check runs before the sandbox is built, and a missing server or model ends the run as an error with the sentence, before any sandbox exists. The run sheet, the register and the draft pull request say "local model, no API cost". In the compose container, `localhost` is the container: give your host's address in `LOCAL_LLM_BASE_URL`.
+- **Not in the GitHub Action or `watch`:** they run Anthropic's API or a CLI engine. The hosted pages never run a model at all.
+- **Experimental, on purpose.** Long multi-step coding is where small local models are weakest: practitioners report "loops quite often" and "surprisingly often gets the edit tool call wrong" ([Ask HN, June 2026](https://news.ycombinator.com/item?id=48542100)), and Ollama's own documentation says agents and coding tools "should be set to at least 64000 tokens" of context ([Ollama](https://docs.ollama.com/context-length)), far more than its small default. issue-to-pr does not check the server's context length. What it does guarantee is the same as for any model: a fix is accepted only when the runner's own check passes in a fresh container, so a weak model ends as a run that did not pass, not as a bad pull request. How often a given local model passes has not been measured here.
 
 ## Local mode: watch a repository from your own machine
 
@@ -382,7 +403,7 @@ tool_timeout_sec = 1800  # verify_branch can take minutes; the default is 60 s
 }
 ```
 
-The plugin is `plugin/` (`.claude-plugin/plugin.json`, `.mcp.json`, `skills/check-your-fix/SKILL.md`), listed by `.claude-plugin/marketplace.json` at the repository's root. Its files are checked against Anthropic's documented schema in the tests; `claude plugin validate ./plugin` and `claude plugin validate .` are the authoritative checks.
+The plugin is `plugin/` (`.claude-plugin/plugin.json`, `.mcp.json`, `skills/check-your-fix/SKILL.md`), listed by `.claude-plugin/marketplace.json` at the repository's root. Its files are checked against Anthropic's documented schema in the tests, and `claude plugin validate .` (the marketplace manifest) passed on 2026-12-05; `claude plugin validate ./plugin` (the plugin's own files) has not been run yet.
 
 ## Quick start
 
@@ -426,6 +447,8 @@ Keys are read only from the environment, never written anywhere, and never shown
 | `OPENAI_API_KEY` | Offers OpenAI; type the model id in the form, or set `LLM_MODEL` |
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Offers Google Gemini, the same way |
 | `OPENROUTER_API_KEY` | Offers OpenRouter, with ids such as `<vendor>/<model id>` |
+| `LOCAL_LLM_BASE_URL` (`LOCAL_LLM_API_KEY`) | Offers **Local model** in the form: your own Ollama, LM Studio, llama.cpp or vLLM server, no API cost ([details](#a-model-you-run-yourself-local-and-compat-experimental)) |
+| `COMPAT_LLM_BASE_URL` (`COMPAT_LLM_API_KEY`) | Offers an OpenAI-compatible endpoint, such as a LiteLLM gateway |
 | `LLM_MODEL` | The model selected by default, as `provider:model`; also the command line's default |
 | `ISSUE_TO_PR_REPOS` | Repositories to offer, separated by `:` (the same as `--repos`) |
 | `ISSUE_TO_PR_ALLOWED_HOSTS` | Extra host names the server answers to, if you reach it by a name other than localhost |
@@ -564,6 +587,8 @@ Pass `--model provider:model`, or set `LLM_MODEL`. Keys are read only from the e
 | OpenAI | `openai:<model id>` | `OPENAI_API_KEY` |
 | Google Gemini | `gemini:<model id>` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | OpenRouter | `openrouter:<vendor>/<model id>` | `OPENROUTER_API_KEY` |
+| A model you run | `local:<model name>` | none; `LOCAL_LLM_BASE_URL` (default Ollama) |
+| An OpenAI-compatible endpoint | `compat:<model id>` | `COMPAT_LLM_BASE_URL`, and `COMPAT_LLM_API_KEY` if it wants one |
 
 ```
 uv run issue-to-pr run --repo path/to/repo --issue-file issue.md --model anthropic:claude-opus-5-5 \
@@ -648,6 +673,8 @@ The revision tests (`tests/test_revise.py`) start from a remote whose pull-reque
 The verify tests (`tests/test_verify.py`) run the Action for real on the demo issue (scripted model, local sandbox, local remote) and check that the record's head, base and change hash match the pushed commits; `verify` on that pull request matches line for line; an edited record shows the edited line as different; a commit pushed after the record that undoes the fix shows a new head, a new change and a failing verdict; and `verify --branch` passes a branch with the fix and fails one with only the test.
 
 The MCP server's tests (`tests/test_mcp_server.py`) list its tools with their annotations through a real client session in process and over stdio, triage the demo issue and a vague one, refuse a path that is not a repository, run `verify_branch` on a fixed branch, say plainly when a branch is missing, and check the plugin and marketplace files against Anthropic's documented schema. The flag tests (`tests/test_flags.py`) name each risky added line with its file, line and kind, leave comments and a plain fix alone, and put the caution box above everything else in the pull request.
+
+The local model's tests (`tests/test_local_model.py`) run the bundled demo end to end through the web form against a fake OpenAI-compatible server on localhost: a local model is offered only when it was asked for, the form carries a model name and nothing else about the server, a missing server or model ends the run before a sandbox is built with a plain sentence, the run sheet, the register, the draft pull request and the command line say "local model, no API cost" instead of "$0.00", and no real key is sent to the server.
 
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
@@ -759,5 +786,6 @@ The design was reviewed against the state of the field in November 2026 before t
 | 7 | The run viewer | done |
 | 8 | The web app: start, follow and stop runs from the browser; Docker image | done; the main job works from the UI with the stand-in and both sandboxes |
 | 9 | [The problem](#the-problem): test edits held for review, trusted comments only, the issue as it was when the run was asked for, the duplicate check, the repository's own checks, the import check, a blinded review sample | done; tested with the stand-in and with GitHub responses recorded from its REST API |
+| 10 | The market-gap round, [gap by gap with its evidence](docs/market-gaps.md): your own CLI as the engine, local mode, the agent-readiness check, the cost and plan-usage guard, revisions, the re-runnable verdict, the MCP server and Claude Code plugin, a model you run yourself | done; each tested with fakes (fake CLIs, a fake GitHub, a fake model server). Not run against the real `claude` or `codex`, and the live GitHub check still needs a test repository |
 
 What is left needs budget, people or approval: the 50-task benchmark and its control, the blinded review by people, and the live GitHub check. [RESULTS.md](RESULTS.md) says exactly what has and has not been measured.

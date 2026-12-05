@@ -51,6 +51,8 @@ def outcome_of(run: dict[str, Any], steps: list[dict[str, Any]]) -> Outcome:
         cache_read_tokens=run.get("cache_read") or 0,
         cache_write_tokens=run.get("cache_write") or 0,
         cost_usd=run.get("cost_usd"),
+        cost_source="local" if run.get("provider") == "local" else "unknown",
+        billing="local" if run.get("provider") == "local" else "api",
     )
     sub = result.get("submission")
     submission = None

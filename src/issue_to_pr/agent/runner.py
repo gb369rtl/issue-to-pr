@@ -147,7 +147,10 @@ async def run_issue(
     else:
         store.update_run(run_id, status="running", base_commit=base_commit, provider=llm.provider, model=llm.model)
     started = time.monotonic()
-    usage = Usage(cost_usd=0.0, cost_source="price_table")
+    # The running total starts as the kind of money this model spends, so that adding a local model's free
+    # answers to it stays "local" instead of turning into "mixed".
+    usage = (Usage(cost_usd=0.0, cost_source="local", billing="local") if llm.provider == "local"
+             else Usage(cost_usd=0.0, cost_source="price_table"))
     seq = store.last_seq(run_id)
     attempt = 1
     steps_in_attempt = 0

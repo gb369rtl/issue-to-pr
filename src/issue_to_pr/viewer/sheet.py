@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..agent.runner import Budget
+from ..costs import NO_API_COST as FREE
 from ..issue import split_left_out
 from ..review import describe as describe_review
 from ..rules import is_test_file, parse_patch
@@ -218,6 +219,8 @@ def build_sheet(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, A
         "verdict": verdict_line(run, last, details, sandbox),
         "live": status in LIVE,
         "stand_in": run.get("provider") == "scripted",
+        "local_model": run.get("provider") == "local",
+        "free": FREE,
     }
 
 
@@ -412,12 +415,15 @@ def _limits(run: dict[str, Any], result: dict[str, Any], config: dict[str, Any])
     max_s = config.get("max_seconds")
     duration = run.get("duration_s") or 0.0
     calls = run.get("tool_calls") or 0
+    cost_limit = (Limit("Cost", 0.0, None, FREE) if run.get("provider") == "local" else
+                  Limit("Cost", cost or 0.0, max_usd,
+                        (f"${cost:.2f}" if cost is not None else "not known") + (f" / ${max_usd:.2f}" if max_usd else "")))
     return [
         Limit("Attempts", attempts, max_attempts, f"{attempts} / {max_attempts}" if max_attempts else str(attempts)),
         Limit("Tool calls", calls, (per_attempt * max_attempts) if per_attempt and max_attempts else None,
               f"{calls} / {per_attempt} per attempt" if per_attempt else str(calls)),
         Limit("Time", duration / 60, (max_s / 60) if max_s else None, f"{duration / 60:.1f} / {max_s / 60:.0f} min" if max_s else f"{duration / 60:.1f} min"),
-        Limit("Cost", cost or 0.0, max_usd, (f"${cost:.2f}" if cost is not None else "not known") + (f" / ${max_usd:.2f}" if max_usd else "")),
+        cost_limit,
     ]
 
 
@@ -624,7 +630,8 @@ def register_rows(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]
                 verdict=verdict,
                 verdict_state=state,
                 duration=duration,
-                cost="—" if status in LIVE and not cost else (f"${cost:.2f}" if cost is not None else "not known"),
+                cost=(FREE if run.get("provider") == "local" else "—" if status in LIVE and not cost
+                      else f"${cost:.2f}" if cost is not None else "not known"),
                 verdict_detail=detail,
             )
         )

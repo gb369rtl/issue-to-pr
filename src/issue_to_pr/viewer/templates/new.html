@@ -88,7 +88,7 @@
             <input type="radio" name="model" value="{{ m.key }}" data-stand-in="{{ 'yes' if m.stand_in else 'no' }}"{% if values.model == m.key %} checked{% endif %}>
             <span class="choice-text">
               <span class="choice-title">{{ m.label }}</span>
-              <span class="choice-detail">{% if m.stand_in %}No model and no cost. Only for the bundled demo.{% elif m.needs_id %}Key found in the environment; type the model id below.{% else %}<span class="mono">{{ m.spec }}</span>{% endif %}</span>
+              <span class="choice-detail">{% if m.needs_id or m.stand_in %}{{ m.detail }}{% else %}<span class="mono">{{ m.spec }}</span>{% endif %}{% if m.free_text and not m.needs_id %} · {{ m.free_text }}{% endif %}</span>
             </span>
           </label>
           {% if m.needs_id %}

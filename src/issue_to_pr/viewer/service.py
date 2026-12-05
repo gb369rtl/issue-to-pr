@@ -24,9 +24,10 @@ from pathlib import Path
 from typing import Any
 
 from ..agent.runner import Budget
+from ..costs import NO_API_COST as FREE
 from ..errors import friendly_error, root_cause, technical
 from ..issue import MAX_ISSUE_CHARS, Issue
-from ..llm import LLM, make_llm
+from ..llm import LLM, check_endpoint, make_llm
 from ..llm.factory import KEY_VARS, parse_spec
 from ..orchestrate import solve_issue
 from ..sandbox.docker import DockerSandbox, docker_status
@@ -42,7 +43,8 @@ DEMO_SCRIPT = EXAMPLES / "demo-script.json"
 DEMO_NUMBER = 7
 DEFAULT_MODEL = "anthropic:claude-opus-5-5"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-PROVIDER_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google Gemini", "openrouter": "OpenRouter"}
+PROVIDER_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google Gemini", "openrouter": "OpenRouter",
+                  "local": "Local model", "compat": "OpenAI-compatible endpoint"}
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$")
 GIT_IDENT = ["-c", "user.name=issue-to-pr", "-c", "user.email=issue-to-pr@localhost", "-c", "commit.gpgsign=false"]
 
@@ -146,11 +148,43 @@ class ModelOption:
     def needs_id(self) -> bool:
         return not self.spec
 
+    @property
+    def free(self) -> bool:
+        """A model on this machine or this network that nobody bills for: runs on it show no price."""
+        return self.provider == "local"
+
+    @property
+    def free_text(self) -> str:
+        return FREE if self.free else ""
+
+    @property
+    def detail(self) -> str:
+        """The line under the option in the New run form: where its key or address comes from."""
+        if self.stand_in:
+            return "No model and no cost. Only for the bundled demo."
+        if self.provider == "local":
+            return ("A model server you run (Ollama, LM Studio, llama.cpp, vLLM) at the address in "
+                    f"LOCAL_LLM_BASE_URL, {FREE}; type the model name below.")
+        if self.provider == "compat":
+            return ("An OpenAI-compatible endpoint at the address in COMPAT_LLM_BASE_URL; billed by whoever runs it. "
+                    "Type the model id below.")
+        return "Key found in the environment; type the model id below." if self.needs_id else self.spec
+
+
+def provider_ready(provider: str, env: Mapping[str, str]) -> bool:
+    """Whether this server can call the provider, from `env`: a key for the hosted providers; for the two that
+    take an address instead of a key (the factory's has_credentials), whether one was asked for."""
+    if provider == "local":  # no key is needed, so "ready" would always be true: offer it when it was asked for
+        return bool(env.get("LOCAL_LLM_BASE_URL")) or (env.get("LLM_MODEL") or "").strip().startswith("local:")
+    if provider == "compat":
+        return bool(env.get("COMPAT_LLM_BASE_URL"))
+    return any(env.get(v) for v in KEY_VARS[provider])
+
 
 def model_options(env: Mapping[str, str] | None = None) -> list[ModelOption]:
-    """The models this server can run: those whose provider has a key in the environment, and the stand-in."""
+    """The models this server can run: those whose provider has a key or an address in the environment, and the stand-in."""
     env = os.environ if env is None else env
-    keyed = [p for p in PROVIDER_NAMES if any(env.get(v) for v in KEY_VARS[p])]
+    keyed = [p for p in PROVIDER_NAMES if provider_ready(p, env)]
     options: list[ModelOption] = []
     chosen = (env.get("LLM_MODEL") or "").strip()
     if chosen and not chosen.startswith("scripted:"):
@@ -432,6 +466,15 @@ class RunManager:
         scratch = Path(tempfile.mkdtemp(prefix="itp-run-", dir=self.settings.scratch))
         try:
             self.store.update_run(run_id, status="running")
+            provider, model = parse_spec(request.spec)
+            if provider == "local":
+                # Before a sandbox is built: is a model server there, and does it have this model? One cheap request
+                # to the address in the environment, never one from the form.
+                check = check_endpoint("local", model=model)
+                if not check.ok:
+                    self.store.finish_run(run_id, status="error", reason=check.message, cost_usd=0.0,
+                                          result_json={"error": check.message})
+                    return
             repo = self._prepare(request, scratch)
             name = "demo" if request.repo.is_demo else request.repo.name
             if request.sandbox == "docker":

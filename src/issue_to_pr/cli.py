@@ -4,6 +4,8 @@
     issue-to-pr run --repo PATH --issue-file ISSUE.md [--model anthropic:claude-opus-5-5]
     issue-to-pr run https://github.com/OWNER/REPO/issues/N [--engine claude-cli]   # one GitHub issue, now
     issue-to-pr watch OWNER/REPO [--engine claude-cli]   # run labelled issues one at a time; Ctrl-C stops
+    issue-to-pr verify https://github.com/OWNER/REPO/pull/N   # re-run a pull request's recorded verdict
+    issue-to-pr verify --repo PATH --branch B --reproducing-test T   # any branch, against issue-to-pr's verdict
     issue-to-pr replay build --out _site          # recorded runs as static pages, no server
     issue-to-pr workflow [--model claude-haiku-5-5] > .github/workflows/issue-to-pr.yml
     issue-to-pr action                            # the GitHub Action's entry point (action.yml runs it)
@@ -166,6 +168,36 @@ def cmd_run_url(args: argparse.Namespace) -> int:
     print(f"\n{result.status.replace('_', ' ')}" + (f": {result.url}" if result.url else
                                                     (f": {result.reason}" if result.reason else "")))
     return 0 if result.status in ("pull_request", "commented", "skipped") else 1
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    from .attest import verify_branch, verify_pull_request
+
+    try:
+        if args.pull_request:
+            from .github.watch import WatchError, github_token
+
+            try:
+                token = github_token(os.environ)
+            except WatchError:
+                token = ""  # a public repository needs none
+            report = verify_pull_request(args.pull_request, token=token, sandbox=args.sandbox, out=sys.stdout,
+                                         api_url=os.environ.get("GITHUB_API_URL") or "https://api.github.com")
+        elif args.repo and args.branch and args.reproducing_test:
+            report = verify_branch(args.repo.resolve(), branch=args.branch, base=args.base,
+                                   reproducing_test=args.reproducing_test, test_cmd=args.test_cmd or "",
+                                   install_cmd=args.install_cmd or "", python=args.python_version or "",
+                                   sandbox=args.sandbox)
+        else:
+            print("issue-to-pr verify: give a pull request's URL, or --repo, --branch and --reproducing-test",
+                  file=sys.stderr)
+            return 2
+    except (ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"issue-to-pr verify: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report.to_json(), indent=1) if args.json else report.text())
+    ok = report.matches if args.pull_request else report.passed
+    return 0 if ok else 1
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -564,6 +596,20 @@ def main(argv: list[str] | None = None) -> int:
     watch.add_argument("--server-url", default="https://github.com", help=argparse.SUPPRESS)
     add_engine_flags(watch)
     watch.set_defaults(func=cmd_watch)
+
+    verify = sub.add_parser("verify", help="re-run a pull request's recorded verdict, or issue-to-pr's verdict on a branch")
+    verify.add_argument("pull_request", nargs="?", default=None, help="https://github.com/OWNER/REPO/pull/N")
+    verify.add_argument("--repo", type=Path, default=None, help="a local git repository (with --branch)")
+    verify.add_argument("--branch", default=None, help="the branch to check against its base")
+    verify.add_argument("--base", default="main", help="the base branch (default main)")
+    verify.add_argument("--reproducing-test", default=None, help="the test that must fail without the change and pass with it")
+    verify.add_argument("--test-cmd", default="", help="how the tests run (default python -m pytest)")
+    verify.add_argument("--install-cmd", default="", help="how the sandbox installs the repository")
+    verify.add_argument("--python-version", default="", help="the sandbox's Python (default 3.14)")
+    verify.add_argument("--sandbox", choices=["docker", "local"], default="docker",
+                        help="docker (default): a fresh locked-down container; local: no isolation, development only")
+    verify.add_argument("--json", action="store_true", help="print the report as JSON")
+    verify.set_defaults(func=cmd_verify)
 
     action = sub.add_parser("action", help="the GitHub Action's entry point: run on the labelled issue in $GITHUB_EVENT_PATH")
     action.set_defaults(func=cmd_action)

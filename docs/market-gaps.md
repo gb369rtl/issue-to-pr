@@ -129,3 +129,23 @@ Proof: [tests/test_revise.py](../tests/test_revise.py).
 **Still open.** Not in watch mode (it polls labels only). The CI retry needs CI to run on the pull
 request, which GitHub does not start for a pull request the workflow's token opened; a GitHub App
 token would. Reviews are read in full each time, not only since the last revision.
+
+## 6. A re-runnable, recorded verdict
+
+**Evidence.** "Nearly half trust its output only when they can easily verify the output" (Stack
+Overflow 2026, as reported by [IT Brief](https://itbrief.com.au/story/stack-overflow-survey-shows-developers-trust-ai-with-caveats));
+Linear's agent "can capture screenshots or recordings, which appear alongside the diff in review"
+([Linear](https://linear.app/docs/linear-cloud-coding-agent)); agent pull requests in dotnet/runtime
+claimed "2x" speed-ups without benchmarks ([Toub](https://devblogs.microsoft.com/dotnet/ten-months-with-cca-in-dotnet-runtime/)).
+No product in the sources ships a test certificate a reviewer can re-run.
+
+**What issue-to-pr does now.** Every pull request and revision ends with a machine-readable record
+(base and head commits, the change's SHA-256, commands, results), also in the artifact as
+`verdict.json`; `issue-to-pr verify <PR URL>` re-runs it on a clean checkout in a fresh sandbox and
+compares line by line; `verify --branch` checks any branch. README:
+[Re-run the verdict yourself](../README.md#re-run-the-verdict-yourself-issue-to-pr-verify). Proof:
+[tests/test_verify.py](../tests/test_verify.py).
+
+**Still open.** The record is not signed. GitHub's artifact attestations
+(`actions/attest-build-provenance`) would sign `verdict.json`, but need `id-token: write` and
+`attestations: write` in the user's workflow, which issue-to-pr does not ask for by default.

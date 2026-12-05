@@ -81,6 +81,11 @@ class ExternalVerifier:
         self.checks.append({"attempt": submission.attempt, "passed": verdict.passed, **verdict.details})
         return verdict
 
+    def judge(self, patch: str, repro: str) -> Verdict:
+        """The verdict on a change given as a patch against the sandbox's base (`issue-to-pr verify`)."""
+        self.last_patch = patch
+        return self._judge(patch, repro)
+
     def _judge(self, patch: str, repro: str) -> Verdict:
         if not patch.strip():
             return Verdict(False, "No change was made.", {"stage": "diff"})

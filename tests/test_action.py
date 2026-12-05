@@ -8,9 +8,11 @@ pull request, the workflow file, and that no secret is written anywhere.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import anthropic
@@ -88,7 +90,10 @@ class FakeSolve:
         self.kwargs = kwargs
         if self.error is not None:
             raise self.error
-        return self.make(kwargs["run_id"])
+        outcome = self.make(kwargs["run_id"])
+        # The sandbox's base commit is the clone's HEAD; the verdict record hashes the change from it.
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=kwargs["repo"], capture_output=True, text=True)
+        return dataclasses.replace(outcome, base_commit=done.stdout.strip()) if done.returncode == 0 else outcome
 
 
 def context(tmp_path: Path, api_url: str = "http://127.0.0.1:9", event: dict | None = None,

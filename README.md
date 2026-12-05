@@ -99,7 +99,8 @@ Then create the label (Issues → Labels → New label, or `gh label create issu
 - With a verified fix, pushes the branch `issue-to-pr/issue-N`, one per issue and never the default branch, and opens a draft pull request. Its body leads with the runner's verdict, then the reproducing test's failure before the change, the files changed, the tests run, the cost on your key with the model and effort, and the workflow run. The issue gets the link.
 - Without one, comments why it stopped in a sentence (the tests did not pass with its fix; it could not reproduce the issue with a failing test; it reached the cost cap; the dependencies did not install; or Anthropic's own error, said plainly: invalid key, no credit, rate limited, overloaded), with what it tried and what it cost.
 - Removes the label either way, so adding it again starts a new run.
-- Writes a job summary and the step outputs `status`, `pull-request-url`, `cost-usd` and `run-id`, and uploads the run's trajectory (every step as JSON Lines), its patch and its summary as a workflow artifact.
+- Ends the pull request's description with a machine-readable [verdict record](#re-run-the-verdict-yourself-issue-to-pr-verify) that `issue-to-pr verify` re-runs on a clean checkout.
+- Writes a job summary and the step outputs `status`, `pull-request-url`, `cost-usd` and `run-id`, and uploads the run's trajectory (every step as JSON Lines), its patch, its summary and its verdict record (`verdict.json`) as a workflow artifact.
 
 ### What it costs
 
@@ -324,6 +325,19 @@ permissions:
 ```
 
 Without `--ci-workflow` there is no `workflow_run` trigger and no `actions: read`. The program checks every condition again whatever the workflow's `if:` says.
+
+## Re-run the verdict yourself: `issue-to-pr verify`
+
+Developers trust AI output "only when they can easily verify the output" (Stack Overflow 2026, as [reported](https://itbrief.com.au/story/stack-overflow-survey-shows-developers-trust-ai-with-caveats)), and competitors attach screenshots or recordings, not a check a reviewer can repeat. Every pull request issue-to-pr opens, and every revision, ends with a folded **verdict record**: the base and head commits, the SHA-256 of the exact change (`git diff --binary --full-index --no-renames base head`), the reproducing test, the test and install commands, the sandbox's Python, the run, the engine and model, and the results (the reproducing test without and with the change, tests passing, new failures, import-check problems, the repository's own checks, existing tests changed). The Action's artifact also holds it as `verdict.json`.
+
+```
+issue-to-pr verify https://github.com/OWNER/REPO/pull/12         # re-run the recorded verdict
+issue-to-pr verify --repo . --branch my-fix --reproducing-test tests/test_x.py::test_y   # any branch, no record
+```
+
+`verify` fetches a clean checkout of the pull request's head, recomputes the change's hash, builds a fresh sandbox from the recorded base (Docker by default; `--sandbox local` for development), takes the baseline there, and runs the same outside verdict on the change. It prints each line of the record beside the re-run, `same` or `DIFFERENT`, and exits 0 only if everything matches; `--json` prints the report as JSON. A commit pushed after the record, an edited record, or a result that no longer holds each show up as a difference. With `--repo` and `--branch` it checks any branch against its base with issue-to-pr's verdict and exits 0 if the change passes. It needs no key and calls no model; for a private repository it uses `GITHUB_TOKEN`, `GH_TOKEN` or your `gh` sign-in.
+
+The record is a record, not a signature: anyone who can edit the pull request can edit it. What makes it trustworthy is that `verify` recomputes it from the commits.
 
 ## Quick start
 
@@ -586,6 +600,8 @@ The guard's tests (`tests/test_guard.py`) read the record back from end-comment 
 
 The revision tests (`tests/test_revise.py`) start from a remote whose pull-request branch holds an earlier fix: `/agent revise` from a member pushes one new commit on top of the branch with only the new change, after the verdict on the whole change from the base, with the trusted reviewer's line comment in the prompt and a stranger's left out; a review requesting changes and a CI failure (with the failed job, step and log tail) each start one; a second CI failure does not; a revision that fails pushes nothing; strangers, bots, other comments and approving reviews are ignored; the revision limit is said once; and the generated workflow listens only as described.
 
+The verify tests (`tests/test_verify.py`) run the Action for real on the demo issue (scripted model, local sandbox, local remote) and check that the record's head, base and change hash match the pushed commits; `verify` on that pull request matches line for line; an edited record shows the edited line as different; a commit pushed after the record that undoes the fix shows a new head, a new change and a failing verdict; and `verify --branch` passes a branch with the fix and fails one with only the test.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -617,6 +633,7 @@ src/issue_to_pr/
   agent/         the loop, the system prompt, the runner's submit/give_up tools, server launchers
   sandbox/       image build (repository snapshot or benchmark task image), the locked-down container,
                  and the local sandbox (scratch copies, no isolation)
+  attest.py      the verdict record in each pull request, and `issue-to-pr verify`, which re-runs it
   ledger.py      the cost and plan-usage guard: the monthly and daily caps, and where their record is
   readiness.py   the agent-readiness check, with no model, before anything is spent
   rules.py       the diff rules
@@ -674,6 +691,7 @@ The design was reviewed against the state of the field in November 2026 before t
 | A cost ceiling set per repository | In the Action, a cap per run (default $0.50) that the run stops before passing: the spend so far plus the last call's cost | The money is the user's, and a cap checked only after spending can pass it by a whole call. |
 | Claude Opus 5.5 by default | The Action defaults to Claude Haiku 5.5 at high effort; Sonnet 5.5 and Opus 5.5 are a choice in the workflow | The person trying it pays, and Haiku 5.5 costs a fortieth of Opus 5.5 per token. |
 | One model, called from the runner | Also the user's own coding CLI as the engine (`claude-cli`, `codex-cli`), run unmodified and headless with its built-in tools off and only issue-to-pr's tools, through a gateway MCP server that relays to the runner | People already pay for these tools and ask to use them ([claude-code-action#4](https://github.com/anthropics/claude-code-action/issues/4)). The sandbox, the verdict and the record stay with the runner, so the engine cannot weaken them. |
+| The verdict is in the pull request as text | Also as a machine-readable record (commits, the change's hash, commands, results) that `issue-to-pr verify` re-runs on a clean checkout | A reviewer can repeat the check instead of trusting it; an edited record or a later commit shows up as a difference. |
 | Runs are one-shot | A maintainer's `/agent revise`, a review requesting changes, or a CI failure on its own pull request (once) starts a revision, verified again on the whole change | Revised agent pull requests succeed far more often (86.2% against 55.1% in dotnet/runtime). |
 | A webhook server, or the Action, starts runs | Also `issue-to-pr watch` on the user's own machine: polls labelled issues, one run at a time, with a state file so a restart never runs a label twice | The user's own installed CLI and sign-in live on their machine, and a ChatGPT sign-in is only for local runs. |
 | — | A GitHub Pages site: its front door is the live install page for the GitHub Action, and behind it static replay pages of recorded runs, built from `replay/data/` by the viewer's own templates | No server of ours runs the agent for strangers: the build server is temporary and the project runs code. The live form is the Action, on the visitor's own runner and key; the replays show real runs with nothing to keep running. |

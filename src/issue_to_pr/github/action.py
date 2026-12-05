@@ -46,6 +46,8 @@ import httpx
 
 from .. import __version__
 from ..agent.runner import Budget
+from ..attest import change_diff, with_record
+from ..attest import record as attest_record
 from ..engines import ENGINES, CliEngine, EngineConfig, EngineError
 from ..engines.errors import not_installed
 from ..errors import friendly_error, root_cause
@@ -563,6 +565,7 @@ class ActionRun:
         self.run_cap = inputs.max_usd
         self.guard_summary = ""
         self.anthropic: Any = None
+        self.record: dict[str, Any] = {}  # the verdict record of the pull request it opened or revised
         self.trigger: Trigger = Trigger("label")
         self.gh: GitHub | None = None
         self.store: RunStore | None = None
@@ -766,7 +769,7 @@ class ActionRun:
                 self.log.line(f"stopped on an error: {sentence}")
                 return self._stopped_on_error(sentence, failure_kind(exc))
             self.patch = outcome.patch
-            facts = {"test_cmd": test_cmd, "test_how": test_how}
+            facts = {"test_cmd": test_cmd, "test_how": test_how, "install_cmd": install_cmd, "python": python}
             if outcome.ready_for_pr:
                 return self._publish(clone, outcome, issue.title, default_branch, git_env, facts)
             return self._report_failure(outcome, facts)
@@ -909,6 +912,18 @@ class ActionRun:
     def cost_text(self, outcome: Outcome) -> str:
         return self._cost_line(outcome).replace("**", "")
 
+    def verdict_record(self, clone: Path, outcome: Outcome, *, base: str, head: str, test_cmd: str, install_cmd: str,
+                       python: str) -> dict[str, Any]:
+        """The verdict as a machine-readable record for the pull request's description (attest.py); empty when it
+        cannot be made, since by then the branch is pushed and a pull request without a record beats none."""
+        try:
+            return attest_record(check=outcome.checks[-1], base=base, head=head, diff=change_diff(clone, base, head),
+                                 test_cmd=test_cmd, install_cmd=install_cmd, python=python,
+                                 run_id=outcome.result.run_id, engine=self.inputs.engine, model=self._model)
+        except Exception as exc:  # noqa: BLE001 - the pull request is still opened, and the log says why not
+            self.log.line(f"could not write the verdict record: {type(exc).__name__}: {str(exc)[:200]}")
+            return {}
+
     def verdict_line(self, outcome: Outcome) -> str:
         if outcome.review:
             return ("**Runner's verdict: verified, needs review.** The fix passes the runner's check, but it changes "
@@ -1034,6 +1049,10 @@ class ActionRun:
         self.log.line(f"Verified. Pushing the branch {branch}")
         push_fix(clone, branch=branch, default_branch=default_branch, patch=outcome.patch, message=message,
                  author=BOT_AUTHOR, env=git_env)
+        head_commit = _git(clone, "rev-parse", "HEAD", env=git_env).strip()
+        self.record = self.verdict_record(clone, outcome, base=outcome.base_commit, head=head_commit,
+                                          test_cmd=facts["test_cmd"], install_cmd=facts.get("install_cmd", ""),
+                                          python=facts.get("python", ""))
         review = outcome.review
         verdict = self.verdict_line(outcome)
         extra = [self._tests_line(outcome, facts), "", self._cost_line(outcome)]
@@ -1044,6 +1063,7 @@ class ActionRun:
                        note=("Opened by issue-to-pr, a GitHub Action in this repository's own workflow, as a "
                              + ("draft. " if i.draft else "pull request. ") + "A person reviews and merges."),
                        lead=[verdict], extra=extra)
+        body = with_record(body, self.record) if self.record else body
         try:
             pr = self.gh.open_pull_request(head=branch, base=default_branch, title=pr_title(number, title), body=body,
                                            draft=i.draft)
@@ -1163,6 +1183,8 @@ class ActionRun:
             (folder / "change.patch").write_text(self.redact(self.patch), encoding="utf-8", newline="\n")
         if result.summary:
             (folder / "summary.md").write_text(self.redact(result.summary) + "\n", encoding="utf-8")
+        if self.record:
+            (folder / "verdict.json").write_text(self.redact(json.dumps(self.record, indent=1)) + "\n", encoding="utf-8")
 
 
 def write_outputs(ctx: Context, result: Result, redact: Redactor) -> None:

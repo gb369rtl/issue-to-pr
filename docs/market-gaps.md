@@ -170,9 +170,10 @@ network connections. README:
 [Inside your own coding agent](../README.md#inside-your-own-coding-agent-mcp-server-and-claude-code-plugin).
 Proof: [tests/test_mcp_server.py](../tests/test_mcp_server.py), [tests/test_flags.py](../tests/test_flags.py).
 
-**Still open.** `claude plugin validate` was not run (it would have run the `claude` binary on this
-build machine); the files are checked against the documented schema in the tests instead. The flags
-read added lines only, by pattern, not a full static security scan. No Streamable HTTP transport.
+**Still open.** `claude plugin validate .` passed on the marketplace manifest (2026-12-05, the one run
+allowed on this build machine); `claude plugin validate ./plugin`, for the plugin's own files, has not been
+run, and the files are checked against the documented schema in the tests meanwhile. The flags read added
+lines only, by pattern, not a full static security scan. No Streamable HTTP transport.
 
 ## 8. A model you run yourself
 

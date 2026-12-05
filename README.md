@@ -403,7 +403,7 @@ tool_timeout_sec = 1800  # verify_branch can take minutes; the default is 60 s
 }
 ```
 
-The plugin is `plugin/` (`.claude-plugin/plugin.json`, `.mcp.json`, `skills/check-your-fix/SKILL.md`), listed by `.claude-plugin/marketplace.json` at the repository's root. Its files are checked against Anthropic's documented schema in the tests; `claude plugin validate ./plugin` and `claude plugin validate .` are the authoritative checks.
+The plugin is `plugin/` (`.claude-plugin/plugin.json`, `.mcp.json`, `skills/check-your-fix/SKILL.md`), listed by `.claude-plugin/marketplace.json` at the repository's root. Its files are checked against Anthropic's documented schema in the tests, and `claude plugin validate .` (the marketplace manifest) passed on 2026-12-05; `claude plugin validate ./plugin` (the plugin's own files) has not been run yet.
 
 ## Quick start
 
@@ -674,6 +674,8 @@ The verify tests (`tests/test_verify.py`) run the Action for real on the demo is
 
 The MCP server's tests (`tests/test_mcp_server.py`) list its tools with their annotations through a real client session in process and over stdio, triage the demo issue and a vague one, refuse a path that is not a repository, run `verify_branch` on a fixed branch, say plainly when a branch is missing, and check the plugin and marketplace files against Anthropic's documented schema. The flag tests (`tests/test_flags.py`) name each risky added line with its file, line and kind, leave comments and a plain fix alone, and put the caution box above everything else in the pull request.
 
+The local model's tests (`tests/test_local_model.py`) run the bundled demo end to end through the web form against a fake OpenAI-compatible server on localhost: a local model is offered only when it was asked for, the form carries a model name and nothing else about the server, a missing server or model ends the run before a sandbox is built with a plain sentence, the run sheet, the register, the draft pull request and the command line say "local model, no API cost" instead of "$0.00", and no real key is sent to the server.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -784,5 +786,6 @@ The design was reviewed against the state of the field in November 2026 before t
 | 7 | The run viewer | done |
 | 8 | The web app: start, follow and stop runs from the browser; Docker image | done; the main job works from the UI with the stand-in and both sandboxes |
 | 9 | [The problem](#the-problem): test edits held for review, trusted comments only, the issue as it was when the run was asked for, the duplicate check, the repository's own checks, the import check, a blinded review sample | done; tested with the stand-in and with GitHub responses recorded from its REST API |
+| 10 | The market-gap round, [gap by gap with its evidence](docs/market-gaps.md): your own CLI as the engine, local mode, the agent-readiness check, the cost and plan-usage guard, revisions, the re-runnable verdict, the MCP server and Claude Code plugin, a model you run yourself | done; each tested with fakes (fake CLIs, a fake GitHub, a fake model server). Not run against the real `claude` or `codex`, and the live GitHub check still needs a test repository |
 
 What is left needs budget, people or approval: the 50-task benchmark and its control, the blinded review by people, and the live GitHub check. [RESULTS.md](RESULTS.md) says exactly what has and has not been measured.

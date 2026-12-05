@@ -173,14 +173,17 @@ def test_ctrl_c_stops_the_current_run_at_its_next_step(tmp_path):
 
 def test_a_second_watcher_on_the_same_state_is_refused(tmp_path):
     fake = FakeRepo()
-    w, _, _ = watcher(tmp_path, fake, once=False)
+    w, _, first_out = watcher(tmp_path, fake, once=False)
     thread = threading.Thread(target=w.serve)
     thread.start()
     try:
-        for _ in range(100):
-            if (tmp_path / "state.lock").exists():
+        # "Watching" is said once the lock is held: the lock file exists a moment before that, and on a slow
+        # runner a second watcher started in between would be let in.
+        for _ in range(500):
+            if "Watching" in first_out.getvalue():
                 break
             time.sleep(0.02)
+        assert "Watching" in first_out.getvalue()
         w2, _, _ = watcher(tmp_path, fake)
         with pytest.raises(WatchError, match="another watcher is already running"):
             w2.serve()

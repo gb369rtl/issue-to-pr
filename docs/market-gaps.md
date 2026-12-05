@@ -108,3 +108,24 @@ watcher that pauses after a usage limit or rate limit instead of running through
 **Still open.** Runs started at the same moment do not see each other's spend. The record is per
 repository in the Action (a key shared by several repositories has a cap in each). Plan usage is
 counted in runs, not in the plan's own units, which the CLIs do not report.
+
+## 5. Revising after review, and after a CI failure, with the verdict re-run
+
+**Evidence.** dotnet/runtime: agent pull requests a person also pushed to succeeded 86.2% of the time
+against 55.1% without ([Toub, .NET Blog, 2026-03-23](https://devblogs.microsoft.com/dotnet/ten-months-with-cca-in-dotnet-runtime/)).
+Copilot iterates when a person asks ([changelog](https://github.blog/changelog/2026-03-24-ask-copilot-to-make-changes-to-any-pull-request/));
+claude-code-action answers `@claude`; neither re-verifies independently. HN on Optio: agents are
+"terrible at recognizing when they're going in circles" and "this uses up lots of tokens on retries"
+([HN](https://hn.svelte.dev/item/47520220)); bans followed automated review loops
+([#641](https://github.com/anthropics/claude-code-action/issues/641)).
+
+**What issue-to-pr does now.** `/agent revise` and reviews requesting changes from maintainers, and one
+automatic retry when CI fails on its pull request; each revision re-runs the full verdict on the whole
+change from the base and pushes one non-forced commit; loop guards on who can ask, bots and its own
+comments, revisions a pull request, and one CI retry ever. README:
+[Revising its own pull request](../README.md#revising-its-own-pull-request-agent-revise-reviews-and-one-ci-retry).
+Proof: [tests/test_revise.py](../tests/test_revise.py).
+
+**Still open.** Not in watch mode (it polls labels only). The CI retry needs CI to run on the pull
+request, which GitHub does not start for a pull request the workflow's token opened; a GitHub App
+token would. Reviews are read in full each time, not only since the last revision.

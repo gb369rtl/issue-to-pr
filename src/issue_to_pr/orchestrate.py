@@ -22,7 +22,8 @@ from .engines import CliEngine
 from .errors import technical
 from .issue import Issue, describe_left_out
 from .llm import LLM, Usage
-from .sandbox.docker import DependencyInstallError, DockerSandbox
+from .rules import parse_patch
+from .sandbox.docker import DependencyInstallError, DockerSandbox, SandboxError
 from .sandbox.local import LocalSandbox
 from .store import RunStore
 from .verdict import Baseline, ExternalVerifier
@@ -77,6 +78,7 @@ async def solve_issue(
     should_stop: Callable[[], bool] | None = None,
     describe_error: Callable[[BaseException], str] | None = None,
     engine: CliEngine | None = None,
+    start_patch: str = "",
 ) -> Outcome:
     """`sandbox` may be passed ready-made: a benchmark task's prebuilt image, or a LocalSandbox.
 
@@ -84,6 +86,9 @@ async def solve_issue(
     `should_stop` is checked between setup phases and before every model call.
     `engine` drives the agent with the user's own CLI (claude-cli, codex-cli) instead of `llm`;
     the sandbox, the baseline and the verdict are the same either way.
+    `start_patch` (a revision: the pull request's current change against its base) is applied to the
+    agent's workspace after the baseline is taken on the base, so the verdict is computed again on the
+    whole change, from the base, exactly as for a first run.
     """
     driver: Any = engine if engine is not None else llm
     if driver is None:
@@ -165,6 +170,14 @@ async def solve_issue(
                 check_baseline = [await asyncio.to_thread(run_check, sandbox, c) for c in checks]
                 setup("checks", describe_baseline(check_baseline, problem), ms=(time.perf_counter() - t0) * 1000,
                       is_error=bool(problem), arguments={"checks": check_baseline, "problem": problem})
+            if start_patch.strip():
+                applied = await asyncio.to_thread(sandbox.apply_patch, start_patch)
+                if applied.returncode != 0:
+                    raise SandboxError("the pull request's current change does not apply to its base: "
+                                       + (applied.stderr or "")[-300:])
+                changed = sorted({f.path for f in parse_patch(start_patch)})
+                setup("start", f"the pull request's current change, applied before the agent started "
+                               f"({len(changed)} file(s))", arguments={"files": changed}, result=start_patch[:20000])
             if wants_stop():
                 return stopped("after the baseline, before the agent started")
             verifier = ExternalVerifier(sandbox, baseline, require_reproduction=require_reproduction,

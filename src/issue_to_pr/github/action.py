@@ -57,6 +57,7 @@ from ..sandbox.docker import docker_status
 from ..store import RunStore, trajectory_text
 from .api import API, GitHub, GitHubError, new_client
 from .preflight import blockers, skip_comment
+from .revise import Trigger, classify, revise
 from .text import failure_comment, pr_body, pr_title, quoted
 from .worker import Job, _git, _git_env, issue_from_github, push_fix
 from .workflow import (
@@ -142,6 +143,7 @@ class Inputs:
     readiness_min_score: int = DEFAULT_MINIMUM
     max_usd_month: float | None = None  # API billing: the monthly cap; None: none
     max_runs_day: int = 10  # plan billing: runs a day; 0: no cap
+    max_revisions: int = 2  # /agent revise and reviews: revisions a pull request (each attempt counts)
 
     @property
     def model_name(self) -> str:
@@ -206,9 +208,10 @@ def read_inputs(environ: Mapping[str, str]) -> tuple[Inputs, list[str]]:
     month = get("ITP_MAX_USD_PER_MONTH", "")
     max_usd_month = number("ITP_MAX_USD_PER_MONTH", "1", 0.01, 100_000, "max-usd-per-month") if month else None
     max_runs_day = int(number("ITP_MAX_RUNS_PER_DAY", "10", 0, 1000, "max-runs-per-day"))
+    max_revisions = int(number("ITP_MAX_REVISIONS", "2", 0, 10, "max-revisions"))
     return Inputs(label, model, effort, max_usd, attempts, max_minutes, test_command, install_command,
                   python_version, draft, engine if engine in ENGINES else "api", readiness, max_usd_month,
-                  max_runs_day), problems
+                  max_runs_day, max_revisions), problems
 
 
 @dataclass(frozen=True)
@@ -559,6 +562,8 @@ class ActionRun:
         self.ledger = ledger  # None: in the Action, the markers in this repository's own comments
         self.run_cap = inputs.max_usd
         self.guard_summary = ""
+        self.anthropic: Any = None
+        self.trigger: Trigger = Trigger("label")
         self.gh: GitHub | None = None
         self.store: RunStore | None = None
         self.run_id = ""
@@ -629,10 +634,12 @@ class ActionRun:
         # From here on text from the event (a label's name, the issue), the model's words and tool output can
         # reach the log, so workflow commands stay off until this module's own annotations at the end.
         self.log.pause_commands()
-        why = route(self.ctx.event_name, self.ctx.event, self.label)
-        if why:
-            self.log.line(f"Nothing to do: {why}.")
-            return Result("ignored", 0, reason=why)
+        self.trigger = classify(self.ctx.event_name, self.ctx.event, self.label, BOT_LOGIN, BRANCH_PREFIX)
+        if self.trigger.kind == "ignored":
+            self.log.line(f"Nothing to do: {self.trigger.why}.")
+            return Result("ignored", 0, reason=self.trigger.why)
+        if self.trigger.kind != "label":
+            self.labelled = False  # a comment, a review or a CI failure started it: no label to remove
         if not self.secrets.github_token or not self.ctx.repository:
             self.log.annotate("error", "No GitHub token or repository: the action must run in a workflow, with "
                                        "github-token left at its default.")
@@ -641,7 +648,7 @@ class ActionRun:
         self.gh = GitHub(self.ctx.owner, self.ctx.name, self.secrets.github_token, client, redact=self.redact)
         result = Result("error", 1)
         try:
-            result = self._run()
+            result = revise(self, self.trigger) if self.trigger.kind in ("revise", "ci") else self._run()
         except Exception as exc:  # noqa: BLE001 - the issue is told, whatever went wrong
             sentence = self.describe(exc)
             self.log.line(f"stopped on an error: {sentence}")
@@ -689,24 +696,9 @@ class ActionRun:
         ctx, inputs, number = self.ctx, self.inputs, self.issue_number
         title = (ctx.event.get("issue") or {}).get("title") or ""
         self.log.line(f"Issue #{number} in {ctx.repository}: {title}")
-        if self.problems:
-            return self.not_started("; ".join(self.problems))
-        if inputs.engine == "api":
-            if not self.secrets.anthropic_key and self.origin:
-                return self.not_started("there is no Anthropic key: set ANTHROPIC_API_KEY where the watcher runs, or "
-                                        "choose `--engine claude-cli` or `--engine codex-cli` to use your own CLI")
-            if not self.secrets.anthropic_key:
-                return self.not_started(
-                    f"there is no Anthropic key. Add your key as the repository secret `{SECRET}` (Settings → Secrets "
-                    f"and variables → Actions) and pass it to the action as `anthropic-api-key: ${{{{ secrets.{SECRET} }}}}`")
-        else:
-            why = self._prepare_engine()
-            if why:
-                return self.not_started(why)
-        docker_ok, docker_detail = self.docker_probe()
-        if not docker_ok:
-            return self.not_started(f"the runner has no Docker ({docker_detail}); run it on `ubuntu-latest`")
-
+        why_not = self._preflight_engine()
+        if why_not is not None:
+            return why_not
         data = self.gh.issue(number)
         sender = (ctx.event.get("sender") or {}).get("login") or ""
         found = blockers(data, self.gh.timeline(number), ctx.repository, BOT_LOGIN, also_ok=(sender,))
@@ -715,18 +707,10 @@ class ActionRun:
             self.comment(body)
             self.log.line("not started: " + "; and ".join(b.sentence for b in found))
             return Result("skipped", 0, reason="; ".join(b.sentence for b in found), summary=body)
-
-        capped = self._guard()
-        if capped is not None:
-            return capped
-        client = None
-        if self.engine is None or (self.engine.billing is not None and self.engine.config.name == "claude-cli"
-                                   and self.engine.billing.route == "api"):
-            client = self.make_anthropic(self.secrets.anthropic_key, ctx.anthropic_url)
-            self.log.line(f"Checking the key with Anthropic ({ctx.anthropic_url}/v1/models, free)")
-            problem = check_key(client, inputs.model)
-            if problem:
-                return self.not_started(problem)
+        why_not = self._preflight_spend()
+        if why_not is not None:
+            return why_not
+        client = self.anthropic
 
         info = self.gh.repository()
         default_branch = info.get("default_branch") or "main"
@@ -761,8 +745,7 @@ class ActionRun:
             if self.readiness is not None:
                 self.store.merge_result(self.run_id, {"readiness": self.readiness.to_json(), "forced": self.forced_by})
             self.comment(self._start_text(test_cmd, test_how, python))
-            budget = Budget(max_usd=self.run_cap, max_seconds=inputs.max_minutes * 60,
-                            max_attempts=inputs.attempts, stop_before_cap=True)
+            budget = self.budget()
             if self.engine is None:
                 self.log.line(f"Model {inputs.model}, effort {inputs.effort}; cap ${inputs.max_usd:.2f}; "
                               f"{inputs.attempts} attempts; {inputs.max_minutes:g} minutes")
@@ -799,6 +782,10 @@ class ActionRun:
         return Entry(at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), repository=self.ctx.repository,
                      issue=self.issue_number, engine=self.inputs.engine, billing=kind,
                      usd=round(cost, 6) if kind == "api" and cost is not None else None)
+
+    def ledger_marker(self, cost: float | None) -> str:
+        """This run's hidden record for the cap to count, to be kept in a comment the workflow's bot writes."""
+        return marker(self._entry(cost))
 
     def _guard(self) -> Result | None:
         """Stop before the key check, the clone or any model call when this month's dollars or today's plan runs are
@@ -849,6 +836,86 @@ class ActionRun:
         missing = ", ".join(c.key for c in self.readiness.criteria if not c.passed)
         return Result("not_ready", 0, reason=f"not ready for an agent ({self.readiness.score} of 100; missing: {missing})",
                       summary=body)
+
+    # -- the checks every run makes before it spends anything
+
+    def _preflight_engine(self) -> Result | None:
+        """The inputs, the credential for the engine, and Docker; a Result when the run cannot start."""
+        inputs = self.inputs
+        if self.problems:
+            return self.not_started("; ".join(self.problems))
+        if inputs.engine == "api":
+            if not self.secrets.anthropic_key and self.origin:
+                return self.not_started("there is no Anthropic key: set ANTHROPIC_API_KEY where the watcher runs, or "
+                                        "choose `--engine claude-cli` or `--engine codex-cli` to use your own CLI")
+            if not self.secrets.anthropic_key:
+                return self.not_started(
+                    f"there is no Anthropic key. Add your key as the repository secret `{SECRET}` (Settings → Secrets "
+                    f"and variables → Actions) and pass it to the action as `anthropic-api-key: ${{{{ secrets.{SECRET} }}}}`")
+        else:
+            why = self._prepare_engine()
+            if why:
+                return self.not_started(why)
+        docker_ok, docker_detail = self.docker_probe()
+        if not docker_ok:
+            return self.not_started(f"the runner has no Docker ({docker_detail}); run it on `ubuntu-latest`")
+        return None
+
+    def _preflight_spend(self) -> Result | None:
+        """The month's and the day's caps, then the key, checked with Anthropic for free; a Result when it stops."""
+        capped = self._guard()
+        if capped is not None:
+            return capped
+        if self.engine is None or (self.engine.billing is not None and self.engine.config.name == "claude-cli"
+                                   and self.engine.billing.route == "api"):
+            self.anthropic = self.make_anthropic(self.secrets.anthropic_key, self.ctx.anthropic_url)
+            self.log.line(f"Checking the key with Anthropic ({self.ctx.anthropic_url}/v1/models, free)")
+            problem = check_key(self.anthropic, self.inputs.model)
+            if problem:
+                return self.not_started(problem)
+        return None
+
+    def prepare_for_run(self) -> Result | None:
+        """For a revision: every check a first run makes, but the duplicate check (the open pull request is ours)."""
+        return self._preflight_engine() or self._preflight_spend()
+
+    # Named helpers the revision flow (revise.py) shares with the first run.
+
+    @property
+    def provider(self) -> str:
+        return self._provider
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def spec(self) -> str:
+        return self._spec
+
+    def where_line(self) -> str:
+        return self._workflow_line()
+
+    def llm_for_run(self) -> Any:
+        return self.make_llm(self.anthropic, self.inputs.model) if self.engine is None else None
+
+    def budget(self) -> Budget:
+        i = self.inputs
+        return Budget(max_usd=self.run_cap, max_seconds=i.max_minutes * 60, max_attempts=i.attempts, stop_before_cap=True)
+
+    def why_stopped(self, outcome: Outcome) -> str:
+        return self._why_stopped(outcome)
+
+    def cost_text(self, outcome: Outcome) -> str:
+        return self._cost_line(outcome).replace("**", "")
+
+    def verdict_line(self, outcome: Outcome) -> str:
+        if outcome.review:
+            return ("**Runner's verdict: verified, needs review.** The fix passes the runner's check, but it changes "
+                    "existing tests; read them below before merging.")
+        return ("**Runner's verdict: verified.** The new test failed before the change and passes after it, and "
+                "the whole suite has no new failures, checked by the runner in a fresh container, not taken from "
+                "the model.")
 
     # -- the engine
 
@@ -968,11 +1035,7 @@ class ActionRun:
         push_fix(clone, branch=branch, default_branch=default_branch, patch=outcome.patch, message=message,
                  author=BOT_AUTHOR, env=git_env)
         review = outcome.review
-        verdict = ("**Runner's verdict: verified, needs review.** The fix passes the runner's check, but it changes "
-                   "existing tests; read them below before merging.") if review else (
-                   "**Runner's verdict: verified.** The new test failed before the change and passes after it, and "
-                   "the whole suite has no new failures, checked by the runner in a fresh container, not taken from "
-                   "the model.")
+        verdict = self.verdict_line(outcome)
         extra = [self._tests_line(outcome, facts), "", self._cost_line(outcome)]
         if self.ctx.run_url:
             extra += ["", f"**Workflow run:** {self.ctx.run_url}"]

@@ -209,6 +209,8 @@ def test_the_your_own_ai_tool_section_shows_each_engine_with_its_exact_workflow(
     assert "never reads a CLI's login or credential files" in text
     assert "/plugin marketplace add gb369rtl/issue-to-pr" in text and "/plugin install issue-to-pr@issue-to-pr" in text
     assert "uvx --from git+https://github.com/gb369rtl/issue-to-pr issue-to-pr-mcp" in text
+    assert "`" not in html.unescape(re.sub(r"<pre.*?</pre>", "", section, flags=re.DOTALL).replace("<code>", "").replace("</code>", ""))
+    assert "<code>claude setup-token</code>" in section  # a backtick in a sentence is code, not a stray mark
     assert "--model local:qwen3:8b" in text and "LOCAL_LLM_BASE_URL" in text and "local model, no API cost" in text
     assert "Experimental" in text and "gb369rtl/issue-to-pr#a-model-you-run-yourself-local-and-compat-experimental" in section
 

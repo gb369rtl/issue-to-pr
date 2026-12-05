@@ -44,6 +44,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 
 from .. import __version__
 from ..bench.stats import wilson
@@ -340,8 +341,15 @@ class Page:
     context: dict[str, Any]
 
 
+def inline_code(text: str) -> Markup:
+    """`like this` in a sentence as <code>like this</code>; the rest of the text stays escaped."""
+    parts = escape(text).split("`")
+    return Markup("".join(f"<code>{part}</code>" if i % 2 else part for i, part in enumerate(parts)))
+
+
 def _environment(replays: list[Replay]) -> Environment:
     env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape())
+    env.filters["inline_code"] = inline_code
     env.globals.update(
         csrf="",
         version=__version__,

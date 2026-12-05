@@ -98,7 +98,7 @@
     {% for e in engines %}
     <div class="engine" id="engine-{{ e.id }}">
       <h3>{{ e.title }} <code class="hint-inline">engine: {{ e.id }}</code></h3>
-      <p class="hint">{{ e.what }}</p>
+      <p class="hint">{{ e.what | inline_code }}</p>
       <div class="workflow-file">
         <div class="file-head">
           <span class="label">The workflow file</span>
@@ -106,8 +106,8 @@
         </div>
         <pre class="md-source workflow" tabindex="0" aria-label="The workflow file for {{ e.title }}">{{ e.workflow }}</pre>
       </div>
-      <p class="hint">{{ e.secret_step }}</p>
-      <p class="hint vendor-rule">{{ e.rule }} <a href="{{ e.rule_url }}">{{ e.rule_source }}</a></p>
+      <p class="hint">{{ e.secret_step | inline_code }}</p>
+      <p class="hint vendor-rule">{{ e.rule | inline_code }} <a href="{{ e.rule_url }}">{{ e.rule_source }}</a></p>
     </div>
     {% endfor %}
   </div>

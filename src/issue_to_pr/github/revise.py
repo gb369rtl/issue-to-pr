@@ -308,7 +308,7 @@ def revise(run: ActionRun, trigger: Trigger) -> Result:
                            + ("after a CI failure." if trigger.kind == "ci" else f"asked by {trigger.by}.")],
                            extra=[run.cost_text(outcome)],
                            note="Opened by issue-to-pr and revised after review. A person reviews and merges.")
-        new_body = with_record(new_body, run.record)
+        new_body = with_record(new_body, run.record) if run.record else new_body
         gh._call("PATCH", f"{gh.base}/pulls/{number}", json={"body": new_body})
         body = "\n\n".join(x for x in [
             f"issue-to-pr pushed revision {n} ({commit[:12]}): the runner verified the whole change again in a fresh "

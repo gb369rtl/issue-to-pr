@@ -78,6 +78,28 @@ def test_the_pull_request_carries_a_record_that_matches_its_commits(tmp_path):
     assert json.loads((artifact / "verdict.json").read_text())["head"] == record["head"]
 
 
+def test_a_record_that_cannot_be_made_does_not_stop_the_pull_request(tmp_path):
+    """By then the branch is pushed: the pull request is opened without a record, and the log says why."""
+    from test_action import FakeSolve, act, verified_outcome
+
+    remote = make_remote(tmp_path)
+    fake = FakeGitHub(issue=ISSUE, clone_url=remote.as_uri())
+
+    class NoSuchBase(FakeSolve):
+        async def __call__(self, **kwargs):  # unlike FakeSolve: the base commit is one no repository has
+            self.kwargs = kwargs
+            return verified_outcome(kwargs["run_id"])
+
+    from fake_anthropic import FakeAnthropic
+
+    with FakeAnthropic(key=KEY) as api:
+        result, log = act(tmp_path, fake, api=api, solve=NoSuchBase())
+    assert result.status == "pull_request", (result.reason, log)
+    assert "could not write the verdict record: RuntimeError" in log
+    pr = fake.made("POST", "/pulls")[0]
+    assert "issue-to-pr:verdict" not in pr["body"]
+
+
 def test_verify_re_runs_the_recorded_verdict_and_it_matches(tmp_path):
     remote, pr, _ = opened(tmp_path)
     record = parse(pr["body"])

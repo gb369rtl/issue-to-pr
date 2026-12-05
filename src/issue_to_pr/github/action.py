@@ -914,10 +914,15 @@ class ActionRun:
 
     def verdict_record(self, clone: Path, outcome: Outcome, *, base: str, head: str, test_cmd: str, install_cmd: str,
                        python: str) -> dict[str, Any]:
-        """The verdict as a machine-readable record for the pull request's description (attest.py)."""
-        return attest_record(check=outcome.checks[-1], base=base, head=head, diff=change_diff(clone, base, head),
-                             test_cmd=test_cmd, install_cmd=install_cmd, python=python, run_id=outcome.result.run_id,
-                             engine=self.inputs.engine, model=self._model)
+        """The verdict as a machine-readable record for the pull request's description (attest.py); empty when it
+        cannot be made, since by then the branch is pushed and a pull request without a record beats none."""
+        try:
+            return attest_record(check=outcome.checks[-1], base=base, head=head, diff=change_diff(clone, base, head),
+                                 test_cmd=test_cmd, install_cmd=install_cmd, python=python,
+                                 run_id=outcome.result.run_id, engine=self.inputs.engine, model=self._model)
+        except Exception as exc:  # noqa: BLE001 - the pull request is still opened, and the log says why not
+            self.log.line(f"could not write the verdict record: {type(exc).__name__}: {str(exc)[:200]}")
+            return {}
 
     def verdict_line(self, outcome: Outcome) -> str:
         if outcome.review:
@@ -1058,7 +1063,7 @@ class ActionRun:
                        note=("Opened by issue-to-pr, a GitHub Action in this repository's own workflow, as a "
                              + ("draft. " if i.draft else "pull request. ") + "A person reviews and merges."),
                        lead=[verdict], extra=extra)
-        body = with_record(body, self.record)
+        body = with_record(body, self.record) if self.record else body
         try:
             pr = self.gh.open_pull_request(head=branch, base=default_branch, title=pr_title(number, title), body=body,
                                            draft=i.draft)

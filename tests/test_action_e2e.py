@@ -174,7 +174,9 @@ def test_a_labelled_issue_becomes_a_pull_request_with_the_runners_verdict(tmp_pa
     assert ran.outputs["status"] == "pull_request" and ran.outputs["pull-request-url"].endswith("/pull/99")
     assert float(ran.outputs["cost-usd"]) > 0 and "## issue-to-pr on #7: pull request" in ran.summary
     artifact = ran.runner_temp / "issue-to-pr" / "artifact"
-    assert {p.name for p in artifact.iterdir()} == {"trajectory.jsonl", "change.patch", "summary.md"}
+    assert {p.name for p in artifact.iterdir()} == {"trajectory.jsonl", "change.patch", "summary.md", "verdict.json"}
+    record = json.loads((artifact / "verdict.json").read_text(encoding="utf-8"))
+    assert record["results"]["passed"] is True and record["base"] != record["head"] and len(record["diff_sha256"]) == 64
     # Untrusted text cannot run workflow commands: they are off while the run prints, on again for the result.
     assert "::stop-commands::" in ran.out and "::notice title=issue-to-pr::Opened https://github.com/" in ran.out
     assert_no_leak(ran, fake, api, remote)

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "issue-to-pr": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/gb369rtl/issue-to-pr", "issue-to-pr-mcp"]
+    }
+  }
+}

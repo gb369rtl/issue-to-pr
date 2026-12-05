@@ -149,3 +149,27 @@ compares line by line; `verify --branch` checks any branch. README:
 **Still open.** The record is not signed. GitHub's artifact attestations
 (`actions/attest-build-provenance`) would sign `verdict.json`, but need `id-token: write` and
 `attestations: write` in the user's workflow, which issue-to-pr does not ask for by default.
+
+## 7. Check your own branch from your own agent, and flag risky new code
+
+**Evidence.** MCP lets the user's own client run the model on the user's own plan, and is "the cleanest
+'bring your own AI' route" (research notes, section 3); MCP sampling is deprecated in the 2026-07-28
+specification ([changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog)) and
+Claude Code never shipped it ([anthropics/claude-code#1785](https://github.com/anthropics/claude-code/issues/1785),
+195 reactions). For flags: claude-code-action's sanitizer had open bypasses
+([#1763](https://github.com/anthropics/claude-code-action/issues/1763),
+[#1779](https://github.com/anthropics/claude-code-action/issues/1779)); gh-aw runs a threat-detection
+job ([gh-aw](https://github.github.com/gh-aw/reference/threat-detection/)).
+
+**What issue-to-pr does now.** `issue-to-pr-mcp` (stdio, runnable with `uvx`) with `triage_issue`,
+`verify_branch` and `verify_pull_request`, honest annotations and untrusted content marked; a Claude
+Code plugin and marketplace (`/plugin marketplace add gb369rtl/issue-to-pr`); configuration for Codex,
+Cursor, Gemini and Antigravity CLI. Deterministic review flags in the verdict and a caution box at the
+top of the pull request for added lines that run commands, evaluate code, load pickles or open
+network connections. README:
+[Inside your own coding agent](../README.md#inside-your-own-coding-agent-mcp-server-and-claude-code-plugin).
+Proof: [tests/test_mcp_server.py](../tests/test_mcp_server.py), [tests/test_flags.py](../tests/test_flags.py).
+
+**Still open.** `claude plugin validate` was not run (it would have run the `claude` binary on this
+build machine); the files are checked against the documented schema in the tests instead. The flags
+read added lines only, by pattern, not a full static security scan. No Streamable HTTP transport.

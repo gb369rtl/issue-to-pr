@@ -72,6 +72,7 @@ def results(check: dict[str, Any]) -> dict[str, Any]:
         "import_problems": len(((check.get("imports") or {}).get("problems")) or []),
         "checks": {c["name"]: c.get("after") for c in check.get("checks") or []},
         "tests_needing_review": sorted(str(r.get("test") or "") for r in check.get("review") or []),
+        "review_flags": sorted(f"{f['path']}:{f['line']} {f['kind']}" for f in check.get("flags") or []),
     }
 
 
@@ -187,7 +188,8 @@ def compare(recorded: dict[str, Any], *, head_now: str, diff: str, details: dict
                       ("reproducing_test_after", "reproducing test, with the change"),
                       ("suite_passed", "suite, tests passing"), ("new_failures", "suite, new failures"),
                       ("import_problems", "import check, problems"), ("checks", "the repository's own checks"),
-                      ("tests_needing_review", "existing tests changed")):
+                      ("tests_needing_review", "existing tests changed"),
+                      ("review_flags", "review flags (commands, eval, pickles, network)")):
         lines.append(Line(what, json.dumps(rec.get(key), sort_keys=True), json.dumps(now.get(key), sort_keys=True)))
     notes = []
     if recorded.get("head") != head_now:
@@ -210,7 +212,12 @@ def verify_branch(repo: Path, *, branch: str, base: str, reproducing_test: str, 
         clone = Path(tmp) / "repo"
         subprocess.run(["git", "clone", "--quiet", "--no-local", str(repo), str(clone)], check=True, capture_output=True)
         head = _rev(clone, f"origin/{branch}") or _rev(clone, branch)
-        merge_base = subprocess.run(["git", "merge-base", _rev(clone, f"origin/{base}") or _rev(clone, base), head],
+        base_commit = _rev(clone, f"origin/{base}") or _rev(clone, base)
+        if not head:
+            raise ValueError(f"the branch {branch!r} is not in the repository at {repo}")
+        if not base_commit:
+            raise ValueError(f"the base branch {base!r} is not in the repository at {repo}; pass the right base")
+        merge_base = subprocess.run(["git", "merge-base", base_commit, head],
                                     cwd=clone, capture_output=True, text=True, check=True).stdout.strip()
         details, diff = run_verdict(clone, base=merge_base, head=head, reproducing_test=reproducing_test,
                                     test_cmd=test_cmd, install_cmd=install_cmd, python=python, sandbox=sandbox)

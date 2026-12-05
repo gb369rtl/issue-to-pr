@@ -29,7 +29,7 @@ Maintainers who let an agent turn issues into pull requests get pull requests th
 
 - **A trustworthy resolve rate, and whether its pull requests would be merged.** Five real issues have run with Claude Opus 5.5: 2 resolved by the hidden tests, at $0.28 an attempt ([RESULTS](RESULTS.md#2026-11-27-the-first-real-issues-with-claude-opus-55)). That is too few for a rate, and its own check passed three patches the hidden tests failed. A 50-task run, the mini-SWE-agent control and people judging the blinded sample are still to do.
 - **A wrong reading of the issue.** The agent writes its own reproducing test, so a misread issue produces a test that encodes the misreading, and the verdict passes it. Closing this would take the issue's author approving the reproducing test before the fix, or differential and mutation tests.
-- **Injected text that steers the content of the patch.** The Docker sandbox stops exfiltration, but the diff rules do not read what the code does. A static security scan in the verdict, and a review flag on new `subprocess`, `eval` or network calls, would narrow it.
+- **Injected text that steers the content of the patch.** The Docker sandbox stops exfiltration, and the verdict now flags added lines that run commands, evaluate code, load pickles or open network connections, in a caution box at the top of the pull request; it does not read what other code does, and a full static security scan is not built.
 - **Drafts nobody reviews.** 38% of unmerged agent PRs were abandoned or never reviewed; nothing here reminds anyone about an old `agent/issue-N` draft or closes it.
 - **Repositories other than Python with pytest**, and setup derived from the repository's own CI rather than `--install-cmd`. A pull request linked to the issue only through GitHub's Development sidebar is not seen by the duplicate check.
 
@@ -339,6 +339,51 @@ issue-to-pr verify --repo . --branch my-fix --reproducing-test tests/test_x.py::
 
 The record is a record, not a signature: anyone who can edit the pull request can edit it. What makes it trustworthy is that `verify` recomputes it from the commits.
 
+## Inside your own coding agent: MCP server and Claude Code plugin
+
+A developer working in Claude Code, Codex, Cursor or another MCP client can check an issue and their own branch the way issue-to-pr checks its own work. Their agent does the reasoning on their own plan; issue-to-pr's tools do the deterministic part and call no model (MCP sampling is not used: it is deprecated in the 2026-07-28 specification, and Claude Code never had it).
+
+| Tool | What it does | Annotations |
+|---|---|---|
+| `triage_issue` | The [agent-readiness check](#is-the-issue-ready-for-an-agent-checked-before-anything-is-spent) on an issue's title, body and comments against a local repository; says exactly what is missing. The issue text is marked as untrusted in the result | read-only, closed world |
+| `verify_branch` | The [outside verdict](#how-a-run-works) on a branch against its base, on a clean clone, in a fresh Docker sandbox (or `sandbox: "local"`, isolating nothing): the reproducing test fails without the change and passes with it, the suite has no new failures, the checks and import check hold, and risky new code is flagged | not read-only (it builds an image), not destructive, open world (the image build downloads dependencies) |
+| `verify_pull_request` | Re-runs the [verdict recorded](#re-run-the-verdict-yourself-issue-to-pr-verify) in an issue-to-pr pull request | as `verify_branch` |
+
+The server is `issue-to-pr-mcp` (stdio), runnable with no install step: `uvx --from git+https://github.com/gb369rtl/issue-to-pr issue-to-pr-mcp`. It needs [uv](https://docs.astral.sh/uv/), git, and Docker for the default sandbox.
+
+**Claude Code**, as a plugin (the MCP server and a `check-your-fix` skill that walks through triage, reproduce first, fix, verify):
+
+```
+/plugin marketplace add gb369rtl/issue-to-pr
+/plugin install issue-to-pr@issue-to-pr
+```
+
+or the server alone: `claude mcp add issue-to-pr -- uvx --from git+https://github.com/gb369rtl/issue-to-pr issue-to-pr-mcp`.
+
+**Codex**, in `~/.codex/config.toml` ([configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)):
+
+```toml
+[mcp_servers.issue-to-pr]
+command = "uvx"
+args = ["--from", "git+https://github.com/gb369rtl/issue-to-pr", "issue-to-pr-mcp"]
+tool_timeout_sec = 1800  # verify_branch can take minutes; the default is 60 s
+```
+
+**Cursor**, in `.cursor/mcp.json` (this project) or `~/.cursor/mcp.json` (every project); **Gemini CLI**, in `.gemini/settings.json` or `~/.gemini/settings.json` (add `"timeout": 1800000`; its default is 10 minutes); **Antigravity CLI**, in `<workspace>/.agents/mcp_config.json` or `~/.gemini/config/mcp_config.json`, or with `/mcp` in the CLI. All three take the same shape:
+
+```json
+{
+  "mcpServers": {
+    "issue-to-pr": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/gb369rtl/issue-to-pr", "issue-to-pr-mcp"]
+    }
+  }
+}
+```
+
+The plugin is `plugin/` (`.claude-plugin/plugin.json`, `.mcp.json`, `skills/check-your-fix/SKILL.md`), listed by `.claude-plugin/marketplace.json` at the repository's root. Its files are checked against Anthropic's documented schema in the tests; `claude plugin validate ./plugin` and `claude plugin validate .` are the authoritative checks.
+
 ## Quick start
 
 With Docker, no key and nothing else installed:
@@ -602,6 +647,8 @@ The revision tests (`tests/test_revise.py`) start from a remote whose pull-reque
 
 The verify tests (`tests/test_verify.py`) run the Action for real on the demo issue (scripted model, local sandbox, local remote) and check that the record's head, base and change hash match the pushed commits; `verify` on that pull request matches line for line; an edited record shows the edited line as different; a commit pushed after the record that undoes the fix shows a new head, a new change and a failing verdict; and `verify --branch` passes a branch with the fix and fails one with only the test.
 
+The MCP server's tests (`tests/test_mcp_server.py`) list its tools with their annotations through a real client session in process and over stdio, triage the demo issue and a vague one, refuse a path that is not a repository, run `verify_branch` on a fixed branch, say plainly when a branch is missing, and check the plugin and marketplace files against Anthropic's documented schema. The flag tests (`tests/test_flags.py`) name each risky added line with its file, line and kind, leave comments and a plain fix alone, and put the caution box above everything else in the pull request.
+
 The replay's tests build the site from the committed recordings and check that every link and asset in it resolves, that no page uses an absolute path, that the install page carries the live band and every other page the replay band, that every page has a Content-Security-Policy and no inline or third-party script, that the install page shows exactly the generator's workflow and that its script writes the same file and refuses the same values as the command line (run with node), that each benchmark issue shows its hidden-test result beside the runner's verdict, and that the New run form is disabled.
 
 The Docker tests prove the sandbox: the container settings, a scripted fix with the network off, a model obeying a hostile issue (DNS, outbound connections, the Docker host, system writes, sudo, git history and host secrets all out of reach), and the outside verdict refusing a test that already passes, an import error posing as a reproduction, and a `conftest.py` written to hide a failure. The GitHub flow runs end to end against a fake API and a local bare repository, and a run started from the form is verified in a fresh container.
@@ -633,6 +680,8 @@ src/issue_to_pr/
   agent/         the loop, the system prompt, the runner's submit/give_up tools, server launchers
   sandbox/       image build (repository snapshot or benchmark task image), the locked-down container,
                  and the local sandbox (scratch copies, no isolation)
+  mcp_server.py  issue-to-pr-mcp: triage_issue, verify_branch and verify_pull_request for your own coding agent
+  flags.py       review flags for added lines that run commands, evaluate code, load pickles or open connections
   attest.py      the verdict record in each pull request, and `issue-to-pr verify`, which re-runs it
   ledger.py      the cost and plan-usage guard: the monthly and daily caps, and where their record is
   readiness.py   the agent-readiness check, with no model, before anything is spent
@@ -653,6 +702,7 @@ src/issue_to_pr/
                  claude.py, codex.py: the locked-down commands; billing.py: which way a run bills)
   llm/           one interface over Anthropic, OpenAI, Gemini and OpenRouter (vendored)
 replay/data/     the recorded runs the replay pages are built from
+plugin/          the Claude Code plugin (MCP server declaration and a skill); .claude-plugin/marketplace.json lists it
 action.yml       the GitHub Action: set up uv, run `issue-to-pr action`, upload the trajectory
 examples/workflows/issue-to-pr.yml   the workflow a repository adds to use it
 ```

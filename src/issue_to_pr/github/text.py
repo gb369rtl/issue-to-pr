@@ -75,6 +75,20 @@ def _review_detail(review: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _flags_warning(flags: list[dict[str, Any]]) -> list[str]:
+    """The caution box for added lines that run commands, evaluate code, load pickles or open connections."""
+    lines = ["> [!CAUTION]",
+             "> **Check these lines before merging: the change adds code that " + ", ".join(sorted({str(f["kind"]) for f in flags}))
+             + ".** The sandbox had no network while the agent worked, but this code would run later, in CI or in "
+             "production. A fix can need it; a person decides."]
+    for f in flags[:20]:
+        text = str(f.get("text") or "").replace("`", "'")[:120]
+        lines.append(f"> - `{f['path']}` line {f['line']}, {f['kind']}: `{text}`")
+    if len(flags) > 20:
+        lines.append(f"> - and {len(flags) - 20} more")
+    return lines + [""]
+
+
 def pr_title(number: int, issue_title: str) -> str:
     return f"Fix #{number}: {issue_title[:180]}" if number else f"Fix: {issue_title[:180]}"
 
@@ -121,12 +135,14 @@ def pr_body(
         f"| `{f['path']}` | {f['added']} | {f['removed']} |" for f in outcome.result.files
     ]
     review = list(check.get("review") or [])
+    flags = list(check.get("flags") or [])
     return "\n".join(
         [
             "> [!NOTE]",
             f"> {note}",
             "",
             *(_review_warning(review) if review else []),
+            *(_flags_warning(flags) if flags else []),
             *([*lead, ""] if lead else []),
             *([f"Fixes #{number}.", ""] if number else []),
             f"**Reason for change:** {issue_title[:200]}",

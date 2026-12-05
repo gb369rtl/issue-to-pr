@@ -447,6 +447,10 @@ uv run issue-to-pr watch OWNER/REPO --engine codex-cli --billing plan
 # or one issue, now
 uv run issue-to-pr run https://github.com/OWNER/REPO/issues/7 --engine claude-cli"""
 
+PLUGIN_COMMANDS = """\
+/plugin marketplace add gb369rtl/issue-to-pr
+/plugin install issue-to-pr@issue-to-pr"""
+
 
 def engine_cards() -> list[dict[str, Any]]:
     """The front door's "your own AI tool" blocks, each with the exact workflow file `issue-to-pr workflow --engine` prints."""
@@ -463,9 +467,10 @@ def front_door(project: str, replays: list[Replay], runs_measured: list[dict[str
         "workflow": wf.render(), "template": wf.TEMPLATE, "defaults": defaults,
         "models": wf.model_prices(), "efforts": wf.EFFORTS,
         "numbers": headline(replays), "picks": picks(replays), "measured": runs_measured or [],
-        "engines": engine_cards(), "local_commands": LOCAL_COMMANDS,
+        "engines": engine_cards(), "local_commands": LOCAL_COMMANDS, "plugin_commands": PLUGIN_COMMANDS,
         "links": {"prices": f"{project}/blob/main/src/issue_to_pr/llm/prices.json",
                   "engines": f"{project}#use-it-with-your-own-ai-tool",
+                  "mcp": f"{project}#inside-your-own-coding-agent-mcp-server-and-claude-code-plugin",
                   "results": f"{project}/blob/main/RESULTS.md", "action": f"{project}/blob/main/action.yml"},
     })
 

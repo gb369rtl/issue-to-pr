@@ -471,6 +471,7 @@ def front_door(project: str, replays: list[Replay], runs_measured: list[dict[str
         "links": {"prices": f"{project}/blob/main/src/issue_to_pr/llm/prices.json",
                   "engines": f"{project}#use-it-with-your-own-ai-tool",
                   "mcp": f"{project}#inside-your-own-coding-agent-mcp-server-and-claude-code-plugin",
+                  "local_model": f"{project}#a-model-you-run-yourself-local-and-compat-experimental",
                   "results": f"{project}/blob/main/RESULTS.md", "action": f"{project}/blob/main/action.yml"},
     })
 

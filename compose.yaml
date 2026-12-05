@@ -17,6 +17,12 @@ x-environment: &environment
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   LLM_MODEL: ${LLM_MODEL:-}
+  # A model you run yourself (Ollama, LM Studio, llama.cpp, vLLM): inside the container "localhost" is the container,
+  # so give the host's address, e.g. http://host.docker.internal:11434/v1 where that name resolves.
+  LOCAL_LLM_BASE_URL: ${LOCAL_LLM_BASE_URL:-}
+  LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
+  COMPAT_LLM_BASE_URL: ${COMPAT_LLM_BASE_URL:-}
+  COMPAT_LLM_API_KEY: ${COMPAT_LLM_API_KEY:-}
 
 services:
   app:

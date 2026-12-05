@@ -171,6 +171,7 @@ The same run, driven by a coding CLI you already pay for instead of an API key: 
 | `api` (the default) | this program, calling Anthropic's API (or OpenAI, Gemini, OpenRouter from the command line) | your API key | Action, command line, web app |
 | `claude-cli` | the official `claude -p`, unmodified | your own token from `claude setup-token`, or your API key, or the sign-in on your machine | Action, command line |
 | `codex-cli` | the official `codex exec`, unmodified | your OpenAI API key; a ChatGPT sign-in on your machine only | Action (API key), command line |
+| `local:` or `compat:` model (not an engine setting: `--model local:<name>`) | this program, calling an OpenAI-compatible server you run: Ollama, LM Studio, llama.cpp, vLLM (`local:`), or a gateway such as LiteLLM (`compat:`) | none, only an address | command line, web app (experimental) |
 
 Whichever engine drives, issue-to-pr keeps everything else: the CLI's built-in tools are switched off and it acts only through issue-to-pr's tools (`read_issue`, the `repo`, `shell` and `tests` MCP servers inside the sandbox with no network, `submit`, `give_up`); the verdict is the same outside check in a fresh container; every tool call is recorded in the trajectory; and the run says which way it bills before it starts.
 
@@ -233,6 +234,26 @@ uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --engine code
 - Anthropic: "OAuth authentication is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra, Team, and Enterprise subscription plans"; "developers may not collect, store, or intermediate Claude.ai credentials or session tokens"; the rules do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription" ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)). issue-to-pr runs the unmodified binary for its own user, on that user's runner or machine, with that user's own credential; it never reads `~/.claude`, never stores or forwards a token, and no hosted service of ours ever runs on anyone's plan. Advertised plan limits "assume ordinary, individual usage", and automated review loops have led to bans ([#641](https://github.com/anthropics/claude-code-action/issues/641)); keep plan runs to your own issues.
 - OpenAI: "The right way to authenticate automation is with an API key"; for a ChatGPT sign-in in CI, "Do not use this workflow for public or open-source repositories", and "Treat `~/.codex/auth.json` like a password" ([Maintain Codex account auth in CI/CD](https://learn.chatgpt.com/docs/auth/ci-cd-auth)). So `codex-cli` in the Action needs `openai-api-key`; a ChatGPT sign-in is used only by `issue-to-pr run` (and `watch`) on your own machine, and issue-to-pr never reads `auth.json`.
 - Google: Gemini CLI's terms call using its sign-in "through third-party software" a violation, and accounts were suspended for it in 2026 ([Gemini CLI terms](https://geminicli.com/docs/resources/tos-privacy/)), so there is no Gemini or Antigravity engine; the Gemini API key works with the `api` engine from the command line.
+
+### A model you run yourself (`local:` and `compat:`, experimental)
+
+Instead of a key, point a run at a model server on your own machine or network. Nothing leaves it for a `local:` model, and there is no API bill: wherever a run would show a price, issue-to-pr says **"local model, no API cost"**, never "$0.00", which would read as a measured price. People ask for this steadily (for example [paperclipai/paperclip#187](https://github.com/paperclipai/paperclip/issues/187), "local LLMs via Ollama", 82 reactions), driven by privacy and cost.
+
+| Variable | What it does |
+|---|---|
+| `LOCAL_LLM_BASE_URL` | The OpenAI-compatible base URL of your server, usually ending in `/v1`. Default for `local:` is Ollama's, `http://localhost:11434/v1` |
+| `LOCAL_LLM_API_KEY` | Only if your server wants a key; otherwise a placeholder is sent. Your `OPENAI_API_KEY` is never sent to a local server |
+| `COMPAT_LLM_BASE_URL`, `COMPAT_LLM_API_KEY` | The same for `compat:`, any other OpenAI-compatible endpoint (a LiteLLM gateway, say). There is no default address, and its cost is not guessed: a model not in `prices.json` reports "cost not known" |
+
+```
+ollama pull qwen3:8b            # or start LM Studio, llama.cpp or vLLM
+uv run issue-to-pr run --repo ~/code/project --issue-file issue.md --model local:qwen3:8b
+```
+
+- **Command line.** Before anything is built, `run` asks the server for its model list (`GET /models`, one try, three seconds) and stops with a plain sentence if no server answers, or it does not have the model: "No local model server at http://localhost:11434/v1. Start one (with Ollama: `ollama serve`) …", "… has no model 'qwen3:8b' … With Ollama, run `ollama pull qwen3:8b`". The run prints `Model: local:qwen3:8b (local model, no API cost)`, and its last line says `cost: local model, no API cost`.
+- **Web app.** The New run form offers **Local model** when `LOCAL_LLM_BASE_URL` is set or `LLM_MODEL` names a `local:` model (and **OpenAI-compatible endpoint** when `COMPAT_LLM_BASE_URL` is set). You type a model name; the form takes nothing else about the server: the address comes from the environment, never from the browser, and what you type is only ever the model field of the request (characters a model name never has are refused). The same check runs before the sandbox is built, and a missing server or model ends the run as an error with the sentence, before any sandbox exists. The run sheet, the register and the draft pull request say "local model, no API cost". In the compose container, `localhost` is the container: give your host's address in `LOCAL_LLM_BASE_URL`.
+- **Not in the GitHub Action or `watch`:** they run Anthropic's API or a CLI engine. The hosted pages never run a model at all.
+- **Experimental, on purpose.** Long multi-step coding is where small local models are weakest: practitioners report "loops quite often" and "surprisingly often gets the edit tool call wrong" ([Ask HN, June 2026](https://news.ycombinator.com/item?id=48542100)), and Ollama's own documentation says agents and coding tools "should be set to at least 64000 tokens" of context ([Ollama](https://docs.ollama.com/context-length)), far more than its small default. issue-to-pr does not check the server's context length. What it does guarantee is the same as for any model: a fix is accepted only when the runner's own check passes in a fresh container, so a weak model ends as a run that did not pass, not as a bad pull request. How often a given local model passes has not been measured here.
 
 ## Local mode: watch a repository from your own machine
 
@@ -426,6 +447,8 @@ Keys are read only from the environment, never written anywhere, and never shown
 | `OPENAI_API_KEY` | Offers OpenAI; type the model id in the form, or set `LLM_MODEL` |
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Offers Google Gemini, the same way |
 | `OPENROUTER_API_KEY` | Offers OpenRouter, with ids such as `<vendor>/<model id>` |
+| `LOCAL_LLM_BASE_URL` (`LOCAL_LLM_API_KEY`) | Offers **Local model** in the form: your own Ollama, LM Studio, llama.cpp or vLLM server, no API cost ([details](#a-model-you-run-yourself-local-and-compat-experimental)) |
+| `COMPAT_LLM_BASE_URL` (`COMPAT_LLM_API_KEY`) | Offers an OpenAI-compatible endpoint, such as a LiteLLM gateway |
 | `LLM_MODEL` | The model selected by default, as `provider:model`; also the command line's default |
 | `ISSUE_TO_PR_REPOS` | Repositories to offer, separated by `:` (the same as `--repos`) |
 | `ISSUE_TO_PR_ALLOWED_HOSTS` | Extra host names the server answers to, if you reach it by a name other than localhost |
@@ -564,6 +587,8 @@ Pass `--model provider:model`, or set `LLM_MODEL`. Keys are read only from the e
 | OpenAI | `openai:<model id>` | `OPENAI_API_KEY` |
 | Google Gemini | `gemini:<model id>` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | OpenRouter | `openrouter:<vendor>/<model id>` | `OPENROUTER_API_KEY` |
+| A model you run | `local:<model name>` | none; `LOCAL_LLM_BASE_URL` (default Ollama) |
+| An OpenAI-compatible endpoint | `compat:<model id>` | `COMPAT_LLM_BASE_URL`, and `COMPAT_LLM_API_KEY` if it wants one |
 
 ```
 uv run issue-to-pr run --repo path/to/repo --issue-file issue.md --model anthropic:claude-opus-5-5 \

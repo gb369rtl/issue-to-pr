@@ -783,6 +783,10 @@ class ActionRun:
                      issue=self.issue_number, engine=self.inputs.engine, billing=kind,
                      usd=round(cost, 6) if kind == "api" and cost is not None else None)
 
+    def ledger_marker(self, cost: float | None) -> str:
+        """This run's hidden record for the cap to count, to be kept in a comment the workflow's bot writes."""
+        return marker(self._entry(cost))
+
     def _guard(self) -> Result | None:
         """Stop before the key check, the clone or any model call when this month's dollars or today's plan runs are
         used up; otherwise lower this run's cap to what is left of the month."""

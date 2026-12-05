@@ -281,6 +281,8 @@ def revise(run: ActionRun, trigger: Trigger) -> Result:
             **({"should_stop": run.should_stop} if run.should_stop is not None else {})))
         run.patch = outcome.patch
         marker = revision_marker(trigger.kind, n, outcome.ready_for_pr)
+        # The hidden record the monthly cap and the daily plan-run cap count: a revision spends like any run.
+        marker += "\n" + run.ledger_marker(outcome.result.usage.cost_usd)
         if not outcome.ready_for_pr:
             why = run.why_stopped(outcome)
             body = "\n\n".join([f"issue-to-pr's revision {n} did not pass the runner's check, so nothing was pushed: "

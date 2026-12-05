@@ -24,6 +24,7 @@ from test_watch import Ok
 
 from issue_to_pr.github.action import BOT_LOGIN, ActionRun, Context, Inputs, Secrets, write_outputs
 from issue_to_pr.github.revise import classify, revision_marker, revisions
+from issue_to_pr.ledger import Entry, marker, parse_markers
 from issue_to_pr.llm import ScriptedLLM, Turn
 
 REPOSITORY = "geetam-test/durations"
@@ -137,6 +138,18 @@ ADD_HOURS = [Turn("Adding the hours case the review asked for.", tool_calls=[("a
              Turn(tool_calls=[("submit", SUBMIT)])]
 
 
+BREAKS = """\
+--- a/durations/__init__.py
++++ b/durations/__init__.py
+@@ -36,4 +36,4 @@ def format_duration(seconds: int) -> str:
+         parts.append(f"{minutes}m")
+-    if secs or not parts:
++    if not parts:
+         parts.append(f"{secs}s")
+     return "".join(parts)
+"""
+
+
 def setup(tmp_path):
     remote = remote_with_pr(tmp_path)
     fake = FakePRRepo(clone_url=remote.as_uri())
@@ -199,23 +212,45 @@ def test_a_ci_failure_is_retried_once_with_the_failed_log(tmp_path):
 def test_a_revision_that_fails_the_verdict_pushes_nothing(tmp_path):
     remote, fake = setup(tmp_path)
     before = head(remote, BRANCH)
-    breaks = """\
---- a/durations/__init__.py
-+++ b/durations/__init__.py
-@@ -36,4 +36,4 @@ def format_duration(seconds: int) -> str:
-         parts.append(f"{minutes}m")
--    if secs or not parts:
-+    if not parts:
-         parts.append(f"{secs}s")
-     return "".join(parts)
-"""
-    script = [Turn(tool_calls=[("apply_patch", {"patch": breaks})]), Turn(tool_calls=[("submit", SUBMIT)])]
+    script = [Turn(tool_calls=[("apply_patch", {"patch": BREAKS})]), Turn(tool_calls=[("submit", SUBMIT)])]
     result, _, _ = act(tmp_path, fake, "issue_comment", comment_event("/agent revise simplify"), script,
                        inputs=Inputs(attempts=1))
     assert result.status == "commented" and head(remote, BRANCH) == before
     last = fake.pr_comments[-1]["body"]
     assert "did not pass the runner's check, so nothing was pushed" in last
     assert revision_marker("revise", 1, False) in last
+
+
+def test_a_revision_is_counted_by_the_monthly_cap_and_stopped_by_it(tmp_path):
+    from datetime import UTC, datetime
+
+    month = datetime.now(UTC).strftime("%Y-%m-01T00:00:00Z")
+    # A revision records its own run, for the cap to count, in the comment it ends with: pushed or not.
+    _, fake = setup(tmp_path)
+    result, _, _ = act(tmp_path, fake, "issue_comment", comment_event("/agent revise cover hours"), ADD_HOURS)
+    assert result.status == "pull_request"
+    [entry] = parse_markers(fake.pr_comments[-1]["body"])
+    assert entry.billing == "api" and entry.engine == "api" and entry.usd is not None
+
+    # The month's spend is read from every issue-to-pr comment in the repository, revisions included, and a
+    # spent month stops a revision before anything is cloned, keyed or run.
+    remote, fake = setup(tmp_path / "capped")
+    before = head(remote, BRANCH)
+    spent = Entry(at=month, repository=REPOSITORY, issue=12, engine="api", billing="api", usd=1.0)
+    fake.repo_comments = [{"user": {"login": BOT_LOGIN}, "body": f"issue-to-pr pushed revision 1\n\n{marker(spent)}",
+                           "created_at": month}]
+    capped, _, llm = act(tmp_path / "capped", fake, "issue_comment", comment_event("/agent revise again"), ADD_HOURS,
+                         inputs=Inputs(max_usd_month=1.0))
+    assert capped.status == "capped" and llm.requests == [] and head(remote, BRANCH) == before
+    assert "monthly cap of $1.00" in fake.pr_comments[-1]["body"]
+
+    # A revision that fails the verdict still spent money: its comment records it.
+    remote, fake = setup(tmp_path / "failed")
+    script = [Turn(tool_calls=[("apply_patch", {"patch": BREAKS})]), Turn(tool_calls=[("submit", SUBMIT)])]
+    failed, _, _ = act(tmp_path / "failed", fake, "issue_comment", comment_event("/agent revise x"), script,
+                       inputs=Inputs(attempts=1))
+    assert failed.status == "commented"
+    assert len(parse_markers(fake.pr_comments[-1]["body"])) == 1
 
 
 @pytest.mark.parametrize("event_name, event, why", [

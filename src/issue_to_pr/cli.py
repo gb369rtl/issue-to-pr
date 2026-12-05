@@ -70,7 +70,9 @@ def _local_inputs(args: argparse.Namespace, model: str) -> dict[str, str]:
               "ITP_MAX_MINUTES": str(args.max_minutes), "ITP_TEST_COMMAND": args.test_cmd or "",
               "ITP_INSTALL_COMMAND": args.install_cmd or "", "ITP_PYTHON_VERSION": args.python_version or "",
               "ITP_DRAFT": "false" if args.no_draft else "true",
-              "ITP_READINESS_MIN_SCORE": str(args.readiness_min_score)}
+              "ITP_READINESS_MIN_SCORE": str(args.readiness_min_score),
+              "ITP_MAX_USD_PER_MONTH": "" if args.max_usd_per_month is None else str(args.max_usd_per_month),
+              "ITP_MAX_RUNS_PER_DAY": str(args.max_runs_per_day)}
     return values
 
 
@@ -111,6 +113,7 @@ def _local_mode(args: argparse.Namespace, model: str):
 
 def cmd_watch(args: argparse.Namespace) -> int:
     from .github.action import ActionRun, Context
+    from .ledger import FileLedger
     from .github.watch import Stop, WatchError, WatchOptions, Watcher, check_repository, hostname, state_path
 
     try:
@@ -126,7 +129,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
                           server_url=args.server_url, run_url="", anthropic_url=anthropic_url,
                           workdir=work / f"issue-{event['issue']['number']}")
             return ActionRun(ctx, inputs, secrets, make_engine=make_engine, should_stop=should_stop, origin=origin,
-                             commands=False, local_engine=local)
+                             commands=False, local_engine=local, ledger=FileLedger(state.parent / "ledger.json"))
 
         options = WatchOptions(repository, inputs.label, interval=args.interval, once=args.once, state_file=state,
                                api_url=api_url, server_url=args.server_url)
@@ -150,8 +153,13 @@ def cmd_run_url(args: argparse.Namespace) -> int:
         inputs, secrets, local, make_engine, api_url, anthropic_url = _local_mode(args, model)
         work = Path(tempfile.mkdtemp(prefix="issue-to-pr-run-"))
         print(f"Issue: {args.issue_url}\nWork folder (trajectory, patch): {work}")
+        from .github.watch import state_path
+        from .ledger import FileLedger
+
+        ledger = FileLedger(state_path(repository, os.environ).parent / "ledger.json")
         result = run_issue_url(args.issue_url, inputs=inputs, secrets=secrets, workdir=work, out=sys.stdout,
-                               api_url=api_url, make_run_kwargs={"make_engine": make_engine, "local_engine": local})
+                               api_url=api_url, make_run_kwargs={"make_engine": make_engine, "local_engine": local,
+                                                                 "ledger": ledger})
     except WatchError as exc:
         print(f"issue-to-pr run: {exc}.", file=sys.stderr)
         return 2
@@ -434,6 +442,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--python-version", default="", help="issue URL: the sandbox's Python (default: found)")
     run.add_argument("--label", default="issue-to-pr", help=argparse.SUPPRESS)
     run.add_argument("--no-draft", action="store_true", help="issue URL: open an ordinary pull request, not a draft")
+    run.add_argument("--max-usd-per-month", type=float, default=None,
+                     help="issue URL: a monthly dollar cap for API billing, across runs on this machine")
+    run.add_argument("--max-runs-per-day", type=int, default=10,
+                     help="issue URL: on a plan, the most runs a day (UTC) on this machine; 0: no cap")
     run.add_argument("--readiness-min-score", type=int, default=60,
                      help="issue URL: below this agent-readiness score (0-100, no model) it is not run; 0: no check")
     run.add_argument("--server-url", default="https://github.com", help=argparse.SUPPRESS)
@@ -537,6 +549,10 @@ def main(argv: list[str] | None = None) -> int:
     watch.add_argument("--install-cmd", default="", help="how the sandbox installs it (default: found)")
     watch.add_argument("--python-version", default="", help="the sandbox's Python (default: found)")
     watch.add_argument("--no-draft", action="store_true", help="open ordinary pull requests, not drafts")
+    watch.add_argument("--max-usd-per-month", type=float, default=None,
+                       help="a monthly dollar cap for API billing, across every repository watched on this machine")
+    watch.add_argument("--max-runs-per-day", type=int, default=10,
+                       help="on a plan, the most runs a day (UTC) on this machine; 0: no cap")
     watch.add_argument("--readiness-min-score", type=int, default=60,
                        help="below this agent-readiness score (0-100, no model) an issue is not run but told what is "
                             "missing; 0: no check")

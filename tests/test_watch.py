@@ -42,7 +42,8 @@ from issue_to_pr.orchestrate import Outcome
 REPOSITORY = "geetam-test/durations"
 
 
-def watcher(tmp_path, fake, *, solve=None, once=True, stop=None, inputs=None, out=None):
+def watcher(tmp_path, fake, *, solve=None, once=True, stop=None, inputs=None, out=None, ledger=None,
+            solve_factory=None):
     out = out or io.StringIO()
     stop = stop or Stop(out)
     solves = []
@@ -51,11 +52,12 @@ def watcher(tmp_path, fake, *, solve=None, once=True, stop=None, inputs=None, ou
         ctx = Context(repository=REPOSITORY, event_name="issues", event=event, api_url="https://fake.invalid",
                       server_url="https://github.example.test", run_url="",
                       workdir=tmp_path / "work" / f"issue-{event['issue']['number']}")
-        s = solve or FakeSolve()
+        s = solve_factory() if solve_factory else (solve or FakeSolve())
         solves.append(s)
         return ActionRun(ctx, inputs or Inputs(), Secrets(KEY, TOKEN), transport=fake.transport(),
                          docker_probe=lambda: (True, "test"), solve=s, stream=out, make_anthropic=lambda k, u: Ok(),
-                         should_stop=should_stop, origin="`issue-to-pr watch` on a test machine", commands=False)
+                         should_stop=should_stop, origin="`issue-to-pr watch` on a test machine", commands=False,
+                         ledger=ledger)
 
     w = Watcher(WatchOptions(REPOSITORY, "issue-to-pr", interval=0.05, once=once, state_file=tmp_path / "state.json"),
                 token=TOKEN, make_run=make_run, environ={}, out=out, transport=fake.transport(), stop=stop)

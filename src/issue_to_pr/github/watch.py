@@ -31,7 +31,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -218,6 +218,7 @@ class Watcher:
         self.transport = transport
         self.stop = stop or Stop(out)
         self.state = State.load(options.state_file or state_path(options.repository, environ), options.repository)
+        self.paused_until: datetime | None = None  # after a plan's usage limit or a rate limit
         owner, _, name = options.repository.partition("/")
         self.client = new_client(transport, base_url=options.api_url)
         self.gh = GitHub(owner, name, token, self.client)
@@ -238,7 +239,10 @@ class Watcher:
                              f"in {self.o.interval:g} s.")
                 if self.o.once or self.stop():
                     break
-                self.stop.event.wait(self.o.interval)
+                wait = self.o.interval
+                if self.paused_until is not None:
+                    wait = max(wait, (self.paused_until - datetime.now(UTC)).total_seconds())
+                self.stop.event.wait(wait)
             self.say("Stopped." if self.stop() else "Done.")
             self.client.close()
         return 0
@@ -256,7 +260,29 @@ class Watcher:
                 self.gh.remove_label(number, self.o.label)
             self.state.mark(event_id, status="interrupted", finished_at=now())
 
+    def paused(self) -> bool:
+        if self.paused_until is None:
+            return False
+        if datetime.now(UTC) >= self.paused_until:
+            self.paused_until = None
+            return False
+        return True
+
+    def back_off(self, kind: str, reason: str) -> None:
+        """A plan's usage limit, a rate limit or an overloaded API: start nothing more until it can work again."""
+        wait = {"usage_limit": 3600, "rate_limit": 300, "overloaded": 300}[kind]
+        until = datetime.now(UTC) + timedelta(seconds=wait)
+        m = re.search(r"resets at (\d{4}-\d\d-\d\d \d\d:\d\d) UTC", reason)
+        if m:
+            reset = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+            if reset > datetime.now(UTC):
+                until = reset + timedelta(minutes=1)
+        self.paused_until = until
+        self.say(f"Pausing until {until:%Y-%m-%d %H:%M} UTC: {reason}. Labelled issues wait; nothing else starts.")
+
     def poll(self) -> None:
+        if self.paused():
+            return
         pending = []
         for issue in labelled_issues(self.gh, self.o.label):
             number = int(issue["number"])
@@ -266,7 +292,7 @@ class Watcher:
                 continue
             pending.append((str((labelled or {}).get("created_at") or ""), number, event_id, issue, labelled))
         for _, number, event_id, issue, labelled in sorted(pending, key=lambda p: (p[0], p[1])):
-            if self.stop():
+            if self.stop() or self.paused():
                 return
             self.handle(number, event_id, issue, labelled)
 
@@ -290,6 +316,8 @@ class Watcher:
                         finished_at=now(), cost_usd=result.cost_usd)
         self.say(f"Issue #{number}: {result.status.replace('_', ' ')}" + (f": {result.url}" if result.url else
                                                                         (f": {result.reason}" if result.reason else "")))
+        if getattr(result, "kind", "") in ("usage_limit", "rate_limit", "overloaded"):
+            self.back_off(result.kind, result.reason)
 
 
 def parse_issue_url(url: str) -> tuple[str, int, str]:

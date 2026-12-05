@@ -207,3 +207,24 @@ def test_the_your_own_ai_tool_section_shows_each_engine_with_its_exact_workflow(
     assert "uv run issue-to-pr watch OWNER/REPO --engine claude-cli" in text
     assert "issue-to-pr run https://github.com/OWNER/REPO/issues/7" in text
     assert "never reads a CLI's login or credential files" in text
+
+
+def readme_anchors() -> set[str]:
+    """GitHub's anchors for the README's headings: lower case, punctuation dropped, spaces as hyphens."""
+    out = set()
+    for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            text = line.lstrip("#").strip().lower()
+            out.add(re.sub(r"[^\w\- ]", "", text).replace(" ", "-"))
+    return out
+
+
+def test_every_readme_anchor_the_site_and_the_docs_link_to_exists(site):
+    anchors = readme_anchors()
+    assert "quick-start" in anchors
+    linked = set()
+    for page in site.rglob("*.html"):
+        linked |= set(re.findall(r'href="https://github\.com/gb369rtl/issue-to-pr#([^"]+)"', page.read_text(encoding="utf-8")))
+    for doc in (ROOT / "README.md", ROOT / "docs" / "market-gaps.md"):
+        linked |= set(re.findall(r"\]\((?:\.\./README\.md)?#([a-z0-9-]+)\)", doc.read_text(encoding="utf-8")))
+    assert linked and linked <= anchors, sorted(linked - anchors)

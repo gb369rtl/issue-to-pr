@@ -87,3 +87,24 @@ Proof: [tests/test_readiness.py](../tests/test_readiness.py).
 **Still open.** The weights are a judgement from the paper's findings, not fitted: whether the score
 predicts merges on issue-to-pr's own runs is not measured yet. English keywords only. A cheap-model
 second opinion, as the notes suggest, is not built.
+
+## 4. A cost and plan-usage guard
+
+**Evidence.** A `claude -p --max-budget-usd 0.01` run returned `total_cost_usd` of about $0.084, about
+8x the cap ([linuxjedi.co.uk, 2026-04-18](https://linuxjedi.co.uk/when-the-docs-fall-short-investigating-claude-codes-budget-cap/));
+claude-code-action documents only `--max-turns`, timeouts and concurrency for cost control
+([Claude Code docs](https://code.claude.com/docs/en/github-actions)) and gh-aw's Claude engine has "no
+max-turns or budget controls" ([gh-aw](https://github.github.com/gh-aw/engines/claude/)); a 401 and a
+429 that look alike ([#1614](https://github.com/anthropics/claude-code-action/issues/1614)); bans after
+automated loops on plans ([#641](https://github.com/anthropics/claude-code-action/issues/641)).
+
+**What issue-to-pr does now.** A monthly dollar cap for API billing that lowers each run's cap to what
+is left; a daily run cap for plan billing; a record kept in the repository's own comments (Action) or a
+local file (watch); plain sentences for 401, 429, usage limits and no credit from each CLI; and a
+watcher that pauses after a usage limit or rate limit instead of running through its queue. README:
+[Cost and plan-usage guard](../README.md#cost-and-plan-usage-guard). Proof:
+[tests/test_guard.py](../tests/test_guard.py), [tests/test_engines.py](../tests/test_engines.py).
+
+**Still open.** Runs started at the same moment do not see each other's spend. The record is per
+repository in the Action (a key shared by several repositories has a cap in each). Plan usage is
+counted in runs, not in the plan's own units, which the CLIs do not report.
